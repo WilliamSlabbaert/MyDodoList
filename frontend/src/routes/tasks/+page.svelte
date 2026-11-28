@@ -12,6 +12,7 @@
 	const open = $derived(data.tasks.filter((t) => !t.done));
 	const done = $derived(data.tasks.filter((t) => t.done));
 	const overdueCount = $derived(open.filter((t) => t.due && t.due < today).length);
+	const pct = $derived(data.tasks.length ? Math.round((done.length / data.tasks.length) * 100) : 0);
 
 	async function add(e: SubmitEvent) {
 		e.preventDefault();
@@ -31,16 +32,15 @@
 
 {#snippet row(t: Task)}
 	{@const overdue = !t.done && !!t.due && t.due < today}
-	<li class="group flex items-center gap-2 px-4 py-2 transition-colors hover:bg-base-200/60">
-		<input type="checkbox" class="checkbox checkbox-primary checkbox-sm" checked={t.done}
+	<li class="sys-row gap-2 px-4" class:sys-row--done={t.done} class:sys-row--overdue={overdue}>
+		<input type="checkbox" class="sys-checkbox" checked={t.done}
 			onchange={() => patch(t, { done: !t.done })} aria-label="Mark “{t.title}” done" />
-		<input class="input input-ghost input-sm min-w-0 flex-1 {t.done ? 'text-base-content/50 line-through' : ''}"
-			value={t.title} maxlength="500" aria-label="Title" onchange={(e) => editTitle(t, e.currentTarget)} />
-		{#if overdue}<span class="badge badge-error badge-sm badge-soft">Overdue</span>{/if}
-		<input type="date" class="input input-ghost input-sm w-36 shrink-0" class:text-error={overdue}
-			class:opacity-50={t.done} value={t.due ?? ''} aria-label="Due date"
-			onchange={(e) => patch(t, { due: e.currentTarget.value || null })} />
-		<button class="btn btn-ghost btn-sm btn-square opacity-60 group-hover:opacity-100 hover:text-error"
+		<input class="sys-input sys-input--ghost sys-row__text min-h-9 min-w-0 flex-1" value={t.title} maxlength="500"
+			aria-label="Title" onchange={(e) => editTitle(t, e.currentTarget)} />
+		{#if overdue}<span class="sys-badge sys-badge--alert">Overdue</span>{/if}
+		<input type="date" class="sys-input sys-input--ghost sys-mono min-h-9 w-40 shrink-0" class:text-error={overdue}
+			value={t.due ?? ''} aria-label="Due date" onchange={(e) => patch(t, { due: e.currentTarget.value || null })} />
+		<button class="sys-btn sys-btn--ghost sys-btn--danger sys-btn--sm sys-btn--square"
 			aria-label="Delete “{t.title}”" onclick={async () => (error = await act(tasks.remove(t.id)))}>
 			<svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
 				stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -50,61 +50,68 @@
 	</li>
 {/snippet}
 
+{#snippet stat(label: string, value: number, cls = '')}
+	<div>
+		<p class="sys-label">{label}</p>
+		<p class="sys-mono text-2xl {cls}">{value}</p>
+	</div>
+{/snippet}
+
 <div class="mx-auto max-w-5xl space-y-6 p-4 lg:p-8">
-	<header class="flex flex-wrap items-end justify-between gap-4">
-		<div>
-			<h1 class="text-2xl font-bold">Tasks</h1>
-			<p class="text-base-content/60">Everything you need to get done.</p>
-		</div>
-		<div class="flex flex-wrap gap-2">
-			<span class="badge badge-primary badge-soft">{open.length} open</span>
-			{#if overdueCount}<span class="badge badge-error badge-soft">{overdueCount} overdue</span>{/if}
-			<span class="badge badge-ghost">{done.length} done</span>
-		</div>
+	<header>
+		<h1 class="sys-page-title">Tasks</h1>
+		<p class="sys-page-sub">
+			{open.length} open{#if overdueCount}, {overdueCount} overdue{/if} · {done.length} done
+		</p>
 	</header>
 
-	<form class="card border border-base-300 bg-base-100 shadow-sm" onsubmit={add}>
-		<div class="card-body flex-row flex-wrap items-center gap-3 p-4">
-			<input class="input min-w-0 flex-1 basis-60" bind:value={title} placeholder="What needs doing?"
+	<section class="sys-window sys-window--plain flex flex-wrap items-center gap-x-8 gap-y-3" aria-label="Task progress">
+		{@render stat('Open', open.length)}
+		{@render stat('Overdue', overdueCount, overdueCount ? 'text-error' : '')}
+		{@render stat('Done', done.length, 'text-success')}
+		<div class="min-w-48 flex-1">
+			<div class="flex items-baseline justify-between">
+				<span class="sys-label">Completion</span>
+				<span class="sys-mono text-sm">{pct}%</span>
+			</div>
+			<div class="sys-progress mt-1" style:--value="{pct}%" role="progressbar" aria-label="Completion"
+				aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><span></span></div>
+		</div>
+	</section>
+
+	<form class="sys-window" onsubmit={add}>
+		<h2 class="sys-title">New task</h2>
+		<div class="flex flex-wrap gap-3">
+			<input class="sys-input min-w-0 flex-1 basis-60" bind:value={title} placeholder="What needs doing?"
 				required maxlength="500" aria-label="New task title" />
-			<input type="date" class="input w-44" bind:value={due} aria-label="Due date (optional)" />
-			<button class="btn btn-primary">Add task</button>
+			<input type="date" class="sys-input sys-mono w-44" bind:value={due} aria-label="Due date (optional)" />
+			<button class="sys-btn sys-btn--primary">Add task</button>
 		</div>
 	</form>
 
 	{#if error}
-		<div role="alert" class="alert alert-error"><span>{error}</span></div>
+		<div role="alert" class="sys-alert sys-alert--error"><strong class="sys-label text-error">Error</strong>{error}</div>
 	{/if}
 
 	{#if data.tasks.length === 0}
-		<div class="card border border-base-300 bg-base-100 shadow-sm">
-			<div class="card-body items-center py-12 text-center">
-				<p class="text-lg font-semibold">No tasks yet</p>
-				<p class="text-base-content/60">Add your first task above.</p>
-			</div>
-		</div>
+		<section class="sys-window sys-window--plain py-10 text-center">
+			<p class="font-medium">No tasks yet.</p>
+			<p class="sys-muted">Add your first task above.</p>
+		</section>
 	{:else}
-		<section class="card border border-base-300 bg-base-100 shadow-sm">
-			<h2 class="border-b border-base-300 px-4 py-3 text-sm font-semibold text-base-content/70">
-				Open <span class="text-base-content/40">· {open.length}</span>
-			</h2>
+		<section class="sys-window sys-window--plain p-0">
+			<h2 class="sys-title m-0 px-4 pt-3">Open <span class="sys-mono sys-muted font-normal">{open.length}</span></h2>
 			{#if open.length}
-				<ul class="divide-y divide-base-300">
-					{#each open as t (t.id)}{@render row(t)}{/each}
-				</ul>
+				<ul>{#each open as t (t.id)}{@render row(t)}{/each}</ul>
 			{:else}
-				<p class="px-4 py-6 text-center text-base-content/60">All caught up.</p>
+				<p class="sys-muted px-4 py-6 text-center">All caught up.</p>
 			{/if}
 		</section>
 
 		{#if done.length}
-			<section class="card border border-base-300 bg-base-100 shadow-sm">
-				<h2 class="border-b border-base-300 px-4 py-3 text-sm font-semibold text-base-content/70">
-					Completed <span class="text-base-content/40">· {done.length}</span>
-				</h2>
-				<ul class="divide-y divide-base-300">
-					{#each done as t (t.id)}{@render row(t)}{/each}
-				</ul>
+			<section class="sys-window sys-window--plain sys-tone-success p-0">
+				<h2 class="sys-title m-0 px-4 pt-3">Completed <span class="sys-mono sys-muted font-normal">{done.length}</span></h2>
+				<ul>{#each done as t (t.id)}{@render row(t)}{/each}</ul>
 			</section>
 		{/if}
 	{/if}

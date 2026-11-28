@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { tick } from 'svelte';
+	import { fly } from 'svelte/transition';
+	import logo from '#lib/assets/dodo-logo.png';
 
 	type Message = { id: number; from: 'user' | 'bot'; text: string };
 
@@ -38,7 +40,7 @@
 		scrollDown();
 	}
 
-	async function toggle() {
+		async function toggle() {
 		open = !open;
 		if (open) {
 			await tick();
@@ -57,52 +59,56 @@
 
 <div class="fixed right-4 bottom-4 z-30 flex flex-col items-end gap-3">
 	{#if open}
-		<section id="chat-panel" aria-label="Chat with Dodo"
-			class="card flex h-[min(32rem,calc(100dvh-7rem))] w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden border border-base-300 bg-base-100 shadow-xl">
-			<header class="flex items-center gap-3 bg-primary px-4 py-3 text-primary-content">
-				<div class="avatar avatar-placeholder">
-					<div class="w-9 rounded-full bg-primary-content/20">
-						{@render icon('M12 8V4H8M4 12a8 8 0 0 1 16 0v4a2 2 0 0 1-2 2h-1M7 18H6a2 2 0 0 1-2-2v-4M9 13h.01M15 13h.01')}
-					</div>
-				</div>
+		<section id="chat-panel" aria-label="Chat with Dodo" transition:fly={{ y: 8, duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 150 }}
+			class="sys-window flex h-[min(32rem,calc(100dvh-7rem))] w-[min(24rem,calc(100vw-2rem))] flex-col p-0">
+			<header class="flex items-center gap-3 border-b border-(--sys-line) px-3 py-2">
+				<img src={logo} alt="" class="size-8 object-contain" />
 				<div class="flex-1">
-					<h2 class="font-semibold leading-tight">Dodo</h2>
-					<p class="text-xs opacity-80">Assistant · preview</p>
+					<h2 class="text-base leading-tight font-semibold">Dodo</h2>
+					<p class="sys-muted text-xs">Assistant · preview</p>
 				</div>
-				<button class="btn btn-ghost btn-sm btn-square text-primary-content" aria-label="Close chat" onclick={toggle}>
-					{@render icon('M18 6L6 18M6 6l12 12')}
+				<button class="sys-btn sys-btn--ghost sys-btn--sm sys-btn--square" aria-label="Close chat" onclick={toggle}>
+					{@render icon('M18 6L6 18M6 6l12 12', 'size-4')}
 				</button>
 			</header>
 
-			<div bind:this={scroller} class="flex-1 space-y-1 overflow-y-auto p-3" aria-live="polite">
+			<div bind:this={scroller} class="flex flex-1 flex-col gap-3 overflow-y-auto p-3" aria-live="polite">
 				{#each messages as m (m.id)}
-					<div class="chat {m.from === 'user' ? 'chat-end' : 'chat-start'}">
-						<div class="chat-bubble text-sm {m.from === 'user' ? 'chat-bubble-primary' : ''}">{m.text}</div>
-					</div>
+					{#if m.from === 'bot'}
+						<div class="max-w-[85%] self-start">
+							<p class="sys-muted mb-1 text-xs">Dodo</p>
+							<div class="sys-chat-bubble sys-chat-bubble--bot max-w-none">{m.text}</div>
+						</div>
+					{:else}
+						<div class="sys-chat-bubble sys-chat-bubble--user">{m.text}</div>
+					{/if}
 				{/each}
 				{#if typing}
-					<div class="chat chat-start">
-						<div class="chat-bubble"><span class="loading loading-dots loading-sm" aria-label="Dodo is typing"></span></div>
+					<div class="sys-chat-bubble sys-chat-bubble--bot">
+						<span class="loading loading-dots loading-sm" aria-label="Dodo is typing"></span>
 					</div>
 				{/if}
 			</div>
 
-			<form class="flex gap-2 border-t border-base-300 p-3" onsubmit={send}>
-				<input bind:this={input} bind:value={draft} class="input input-sm flex-1" placeholder="Type a message…"
+			<form class="flex gap-2 border-t border-(--sys-line) p-3" onsubmit={send}>
+				<input bind:this={input} bind:value={draft} class="sys-input min-h-9 flex-1" placeholder="Type a message…"
 					aria-label="Message" maxlength="2000" autocomplete="off" />
-				<button class="btn btn-primary btn-sm btn-square" aria-label="Send" disabled={!draft.trim() || typing}>
+				<button class="sys-btn sys-btn--primary sys-btn--square min-h-9 min-w-9" aria-label="Send"
+					disabled={!draft.trim() || typing}>
 					{@render icon('M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z', 'size-4')}
 				</button>
 			</form>
 		</section>
 	{/if}
 
-	<button class="btn btn-primary btn-circle btn-lg shadow-lg" onclick={toggle}
-		aria-label={open ? 'Close chat' : 'Open chat'} aria-expanded={open} aria-controls="chat-panel">
-		{#if open}
-			{@render icon('M6 9l6 6 6-6', 'size-6')}
-		{:else}
-			{@render icon('M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z', 'size-6')}
-		{/if}
-	</button>
+	<div class="sys-glow-wrap">
+		<button class="sys-btn sys-btn--primary sys-btn--square size-14" onclick={toggle}
+			aria-label={open ? 'Close chat' : 'Open chat'} aria-expanded={open} aria-controls="chat-panel">
+			{#if open}
+				{@render icon('M6 9l6 6 6-6', 'size-6')}
+			{:else}
+				{@render icon('M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z', 'size-6')}
+			{/if}
+		</button>
+	</div>
 </div>
