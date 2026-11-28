@@ -11,6 +11,13 @@ class Task:
     done: bool = False
 
 
+@dataclass(frozen=True)
+class TaskCounts:
+    total: int
+    completed: int
+    open: int
+
+
 @dataclass
 class Event:
     id: int | None

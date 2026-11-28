@@ -161,7 +161,7 @@ def test_chat_tool_loop_reads_only_what_was_asked(make_client):
     r = _ask(c, "Give me today's events")
     assert r.json() == {"reply": "You have Standup at 09:30."}
     assert len(llm.calls) == 2  # one tool round, then the answer
-    assert {t.name for t in llm.tools_seen[0]} == {"list_tasks", "list_events"}
+    assert {t.name for t in llm.tools_seen[0]} == {"list_tasks", "list_events", "count_tasks"}
     assert f"Today is {today:%A %d/%m/%Y}" in llm.calls[0][0].content  # model gets the date, not the data
 
     second = llm.calls[1]
@@ -192,14 +192,21 @@ def test_chat_events_in_users_timezone(make_client):
 
 def test_chat_tools_filters_and_errors(make_client):
     today = dt.datetime.now(dt.UTC).date()
+    week_ago, far = str(today - dt.timedelta(days=7)), str(today + dt.timedelta(days=60))
     llm = FakeLLM(
         [
-            ToolCall("a", "list_tasks", {"from": str(today - dt.timedelta(days=7)), "to": str(today)}),
-            ToolCall("b", "list_tasks", {"status": "all"}),
+            ToolCall("a", "list_tasks", {"from": week_ago, "to": str(today)}),
+            ToolCall("b", "list_tasks", {"from": week_ago, "to": str(today), "status": "all"}),
             ToolCall("c", "delete_everything", {}),  # not a tool we offer
-            ToolCall("d", "list_events", {"from": "not-a-date"}),
+            ToolCall("d", "list_events", {"from": "not-a-date", "to": str(today)}),
             ToolCall("e", "list_tasks", {"user_id": 7}),  # unexpected argument
             ToolCall("f", "list_tasks", None),  # model sent broken JSON
+            ToolCall("g", "list_tasks", {"status": "all"}),  # no range: "everything" isn't allowed
+            ToolCall("h", "list_events", {}),  # same for events
+            ToolCall("i", "list_tasks", {"from": str(today), "to": far}),  # range too long
+            ToolCall("j", "list_events", {"from": str(today), "to": far}),
+            ToolCall("k", "count_tasks", {}),
+            ToolCall("l", "count_tasks", {"from": str(today)}),
         ],
         "done",
     )
@@ -209,11 +216,37 @@ def test_chat_tools_filters_and_errors(make_client):
 
     results = {m.tool_call_id: json.loads(m.content) for m in llm.calls[1] if m.role == "tool"}
     assert [t["title"] for t in results["a"]["tasks"]] == ["Old thing", "Pay rent"]  # open, in range, undated left out
-    assert {t["title"] for t in results["b"]["tasks"]} == {"Pay rent", "Old thing", "Someday idea", "Already done"}
+    assert {t["title"] for t in results["b"]["tasks"]} == {"Pay rent", "Old thing", "Already done"}  # never undated
     assert "unknown tool" in results["c"]["error"]
     assert "invalid arguments" in results["d"]["error"]
     assert "unknown argument" in results["e"]["error"]
     assert "not valid JSON" in results["f"]["error"]
+    assert "both required" in results["g"]["error"] and "both required" in results["h"]["error"]
+    assert "at most 31 days" in results["i"]["error"] and "at most 31 days" in results["j"]["error"]
+    assert results["k"] == {"total": 4, "completed": 1, "open": 3}  # counts include undated tasks, no titles
+    assert "no arguments" in results["l"]["error"]
+
+
+def test_chat_tool_results_are_capped(make_client, monkeypatch):
+    from app.application.services import chat_tools
+
+    monkeypatch.setattr(chat_tools, "MAX_RESULTS", 2)
+    today = dt.datetime.now(dt.UTC).date()
+    llm = FakeLLM(
+        [
+            ToolCall("t", "list_tasks", {"from": str(today), "to": str(today)}),
+            ToolCall("e", "list_events", {"from": str(today), "to": str(today)}),
+        ],
+        "ok",
+    )
+    c = make_client(llm=llm)
+    for i in range(3):
+        c.post("/api/tasks", json={"title": f"Task {i}", "due": str(today)})
+        c.post("/api/events", json={"title": f"Event {i}", "starts_at": f"{today}T0{i + 1}:00:00Z"})
+    _ask(c, "What's on today?")
+    results = {m.tool_call_id: json.loads(m.content) for m in llm.calls[1] if m.role == "tool"}
+    assert [t["title"] for t in results["t"]["tasks"]] == ["Task 0", "Task 1"] and results["t"]["truncated"] is True
+    assert [e["title"] for e in results["e"]["events"]] == ["Event 0", "Event 1"] and results["e"]["truncated"] is True
 
 
 def test_chat_stops_after_too_many_tool_rounds(make_client):

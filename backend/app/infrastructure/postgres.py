@@ -1,4 +1,8 @@
 """Infrastructure layer: Postgres implementations of the domain Repository port."""
+# Deferred annotations: the repositories have a method named `list`, which would otherwise shadow the
+# builtin in later annotations like `-> list[Task]` inside the same class body.
+from __future__ import annotations
+
 import datetime as dt
 import re
 from dataclasses import replace
@@ -7,7 +11,7 @@ from typing import Any
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
-from app.domain.models import Event, Task
+from app.domain.models import Event, Task, TaskCounts
 
 _IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 
@@ -46,6 +50,9 @@ class Database:
                     starts_at TIMESTAMPTZ NOT NULL,
                     all_day   BOOLEAN     NOT NULL DEFAULT FALSE
                 )""")
+            # Date-range queries (the chatbot's tools) hit these instead of scanning whole tables.
+            conn.execute(f"CREATE INDEX IF NOT EXISTS tasks_due_idx ON {tasks} (due)")
+            conn.execute(f"CREATE INDEX IF NOT EXISTS events_starts_at_idx ON {events} (starts_at)")
 
     def table(self, name: str) -> str:
         return f'"{self.schema}"."{name}"'  # schema validated above; names are internal constants
@@ -76,6 +83,20 @@ class PostgresTaskRepository:
     def get(self, id: int) -> Task | None:
         rows = self.db.query(f"SELECT id, title, due, done FROM {self.t} WHERE id = %s", (id,))
         return Task(**rows[0]) if rows else None
+
+    def list_due_between(self, start: dt.date, end: dt.date, done: bool | None, limit: int) -> list[Task]:
+        where, params = "due BETWEEN %s AND %s", [start, end]
+        if done is not None:
+            where += " AND done = %s"
+            params.append(done)
+        rows = self.db.query(
+            f"SELECT id, title, due, done FROM {self.t} WHERE {where} ORDER BY due, id LIMIT %s", (*params, limit)
+        )
+        return [Task(**r) for r in rows]
+
+    def counts(self) -> TaskCounts:
+        row = self.db.query(f"SELECT count(*) AS total, count(*) FILTER (WHERE done) AS completed FROM {self.t}")[0]
+        return TaskCounts(total=row["total"], completed=row["completed"], open=row["total"] - row["completed"])
 
     def add(self, task: Task) -> Task:
         row = self.db.query(
@@ -112,6 +133,18 @@ class PostgresEventRepository:
     def get(self, id: int) -> Event | None:
         rows = self.db.query(f"SELECT id, title, starts_at, all_day FROM {self.t} WHERE id = %s", (id,))
         return _event(rows[0]) if rows else None
+
+    def list_starting_between(
+        self, timed: tuple[dt.datetime, dt.datetime], all_day: tuple[dt.datetime, dt.datetime], limit: int
+    ) -> list[Event]:
+        rows = self.db.query(
+            f"""SELECT id, title, starts_at, all_day FROM {self.t}
+                WHERE (NOT all_day AND starts_at >= %s AND starts_at < %s)
+                   OR (all_day AND starts_at >= %s AND starts_at < %s)
+                ORDER BY starts_at, id LIMIT %s""",
+            (*timed, *all_day, limit),
+        )
+        return [_event(r) for r in rows]
 
     def add(self, event: Event) -> Event:
         row = self.db.query(

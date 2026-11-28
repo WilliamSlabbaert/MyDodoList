@@ -2,8 +2,10 @@
 import datetime as dt
 from typing import Literal
 
+from app.application.errors import InvalidInputError
 from app.application.services.crud_service import CrudService
-from app.domain.models import Task
+from app.domain.models import Task, TaskCounts
+from app.domain.repositories import TaskRepository
 
 TaskStatus = Literal["open", "done", "all"]
 
@@ -12,15 +14,18 @@ class TodoService(CrudService[Task]):
     """Todo-specific rules go here; plain CRUD is inherited."""
 
     entity_name = "Task"
+    repo: TaskRepository
 
-    def list_filtered(
-        self, start: dt.date | None = None, end: dt.date | None = None, status: TaskStatus = "open"
-    ) -> list[Task]:
-        """Tasks by status and due-date range (inclusive). With any range set, undated tasks are left out."""
-        ranged = start is not None or end is not None
-        # ponytail: filters in Python over the full list; move into a repository query when task counts get large
-        return [
-            t for t in self.list()
-            if (status == "all" or t.done == (status == "done"))
-            and (not ranged or (t.due is not None and (start is None or t.due >= start) and (end is None or t.due <= end)))
-        ]
+    def __init__(self, repo: TaskRepository):
+        super().__init__(repo)
+
+    def list_due_between(self, start: dt.date, end: dt.date, status: TaskStatus, limit: int) -> list[Task]:
+        """Tasks due in [start, end] (inclusive), filtered and limited in the database. Undated tasks never match."""
+        if start > end:
+            raise InvalidInputError("'from' must not be after 'to'")
+        done = None if status == "all" else status == "done"
+        return self.repo.list_due_between(start, end, done, limit)
+
+    def counts(self) -> TaskCounts:
+        """Total / completed / open counts over all tasks, without loading any of them."""
+        return self.repo.counts()

@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 from app.application.errors import InvalidInputError
 from app.application.services.crud_service import CrudService
 from app.domain.models import Event
+from app.domain.repositories import EventRepository
 
 
 def local_date(event: Event, tz: ZoneInfo) -> dt.date:
@@ -12,10 +13,18 @@ def local_date(event: Event, tz: ZoneInfo) -> dt.date:
     return event.starts_at.date() if event.all_day else event.starts_at.astimezone(tz).date()
 
 
+def _midnight(day: dt.date, tz: dt.tzinfo) -> dt.datetime:
+    return dt.datetime.combine(day, dt.time(0), tzinfo=tz).astimezone(dt.UTC)
+
+
 class EventService(CrudService[Event]):
     """Event-specific rules go here; plain CRUD is inherited."""
 
     entity_name = "Event"
+    repo: EventRepository
+
+    def __init__(self, repo: EventRepository):
+        super().__init__(repo)
 
     def validate(self, event: Event) -> Event:
         if event.starts_at.tzinfo is None:
@@ -26,10 +35,11 @@ class EventService(CrudService[Event]):
         event.starts_at = starts_at
         return event
 
-    def list_between(self, start: dt.date | None, end: dt.date | None, tz: ZoneInfo) -> list[Event]:
-        """Events whose local date (in `tz`) is within [start, end]; an open bound means no limit on that side."""
-        # ponytail: filters in Python over the full list; move into a repository query when event counts get large
-        return [
-            e for e in self.list()
-            if (start is None or local_date(e, tz) >= start) and (end is None or local_date(e, tz) <= end)
-        ]
+    def list_between(self, start: dt.date, end: dt.date, tz: ZoneInfo, limit: int) -> list[Event]:
+        """Events on local dates [start, end] for a viewer in `tz`, filtered and limited in the database."""
+        if start > end:
+            raise InvalidInputError("'from' must not be after 'to'")
+        after_end = end + dt.timedelta(days=1)
+        timed = (_midnight(start, tz), _midnight(after_end, tz))  # the viewer's local days, as UTC instants
+        all_day = (_midnight(start, dt.UTC), _midnight(after_end, dt.UTC))  # all-day events are stored at 00:00Z
+        return self.repo.list_starting_between(timed, all_day, limit)
