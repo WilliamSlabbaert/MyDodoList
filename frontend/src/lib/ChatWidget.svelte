@@ -4,6 +4,7 @@
 	import logo from '#lib/assets/dodo-logo.png';
 	import Icon from '#lib/Icon.svelte';
 	import { chat, type ChatTurn } from '#lib/api.js';
+	import { renderMarkdown } from '#lib/markdown.js';
 
 	// `local`: greeting and error notes shown in the UI but never sent to the model.
 	type Message = { id: number; from: 'user' | 'bot'; text: string; local?: boolean };
@@ -85,7 +86,8 @@
 					{#if m.from === 'bot'}
 						<div class="max-w-[85%] self-start">
 							<p class="sys-muted mb-1 text-xs">Dodo</p>
-							<div class="sys-chat-bubble sys-chat-bubble--bot max-w-none">{m.text}</div>
+							<!-- Safe: renderMarkdown escapes raw HTML (see lib/markdown.ts). User messages stay plain text. -->
+							<div class="sys-chat-bubble sys-chat-bubble--bot sys-markdown max-w-none">{@html renderMarkdown(m.text)}</div>
 						</div>
 					{:else}
 						<div class="sys-chat-bubble sys-chat-bubble--user">{m.text}</div>
