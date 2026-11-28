@@ -310,3 +310,61 @@ def test_event_counts_past_vs_upcoming_boundaries(make_client):
     assert (everything.total, everything.past, everything.upcoming) == (5, 2, 3)
     this_week = svc.counts(tz, dt.date(2026, 12, 2), dt.date(2026, 12, 3), now=now)
     assert (this_week.total, this_week.past, this_week.upcoming) == (4, 2, 2)
+
+
+def test_chat_rate_limit(make_client):
+    c = make_client(llm=FakeLLM("hi"), chat_rate_limit=2)
+    assert [_ask(c, "one").status_code, _ask(c, "two").status_code] == [200, 200]
+    r = _ask(c, "three")
+    assert r.status_code == 429 and "too quickly" in r.json()["detail"]
+    assert 1 <= int(r.headers["Retry-After"]) <= 60
+    assert c.get("/api/tasks").status_code == 200  # only the chat is limited
+
+
+def test_rate_limiter_window():
+    from app.api.rate_limit import RateLimiter
+
+    now = [0.0]
+    limiter = RateLimiter(limit=2, window=60, clock=lambda: now[0])
+    assert limiter.hit("a") is None and limiter.hit("a") is None
+    assert limiter.hit("a") == 60  # full: next slot in 60s
+    assert limiter.hit("b") is None  # other clients are counted separately
+    now[0] = 60.0  # the first two hits have left the window
+    assert limiter.hit("a") is None
+
+
+def test_litellm_client_sends_max_tokens_and_retries(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.domain.llm import ChatMessage
+    from app.infrastructure import litellm_client
+    from app.main import default_llm
+
+    seen = {}
+
+    def fake_completion(**kwargs):
+        seen.update(kwargs)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="hi", tool_calls=None))])
+
+    monkeypatch.setattr(litellm_client.litellm, "completion", fake_completion)
+    monkeypatch.setenv("LLM_MODEL", "claude-haiku-5-5")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    monkeypatch.delenv("LLM_MAX_TOKENS", raising=False)
+    assert default_llm().complete([ChatMessage("user", "x")]).text == "hi"
+    assert (seen["max_tokens"], seen["num_retries"]) == (2048, 2)  # defaults
+
+    monkeypatch.setenv("LLM_MAX_TOKENS", "500")
+    default_llm().complete([ChatMessage("user", "x")])
+    assert seen["max_tokens"] == 500
+
+
+def test_bad_limit_settings_fail_at_startup(monkeypatch):
+    import pytest
+
+    from app.main import default_llm
+
+    monkeypatch.setenv("LLM_MODEL", "claude-haiku-5-5")
+    for bad in ("0", "-5", "lots"):
+        monkeypatch.setenv("LLM_MAX_TOKENS", bad)
+        with pytest.raises(RuntimeError, match="LLM_MAX_TOKENS"):
+            default_llm()

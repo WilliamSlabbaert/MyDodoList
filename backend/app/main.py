@@ -12,6 +12,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from app.api.controllers import chat_controller, event_controller, todo_controller
+from app.api.rate_limit import RateLimiter
 from app.application.errors import InvalidInputError, NotFoundError
 from app.application.services.chat_service import ChatService
 from app.application.services.chat_tools import ChatTools
@@ -39,7 +40,19 @@ def default_llm() -> LLMClient:
     if not model:
         return LiteLLMClient("openai/dodo-offline-mock", mock_response=OFFLINE_REPLY)
     is_claude = model.startswith(("anthropic/", "claude"))
-    return LiteLLMClient(model, api_key=os.environ.get("ANTHROPIC_API_KEY") if is_claude else None)
+    return LiteLLMClient(
+        model,
+        api_key=os.environ.get("ANTHROPIC_API_KEY") if is_claude else None,
+        max_tokens=_positive_int("LLM_MAX_TOKENS", 2048),
+    )
+
+
+def _positive_int(name: str, default: int) -> int:
+    """Integer setting from the environment; empty = default. Fails at startup on a bad value, not mid-request."""
+    raw = os.environ.get(name) or str(default)
+    if not raw.isdigit() or int(raw) < 1:
+        raise RuntimeError(f"{name} must be a positive whole number, got {raw!r}")
+    return int(raw)
 
 
 def database_url() -> str:
@@ -49,7 +62,12 @@ def database_url() -> str:
     return url
 
 
-def create_app(db_url: str | None = None, db_schema: str = "public", llm: LLMClient | None = None) -> FastAPI:
+def create_app(
+    db_url: str | None = None,
+    db_schema: str = "public",
+    llm: LLMClient | None = None,
+    chat_rate_limit: int | None = None,
+) -> FastAPI:
     db = Database(db_url or database_url(), schema=db_schema)
 
     @asynccontextmanager
@@ -63,6 +81,8 @@ def create_app(db_url: str | None = None, db_schema: str = "public", llm: LLMCli
     app.state.chat_service = ChatService(
         llm or default_llm(), ChatTools(app.state.todo_service, app.state.event_service)
     )
+    # Chat messages per client per minute (each one is a paid model call).
+    app.state.chat_limiter = RateLimiter(chat_rate_limit or _positive_int("CHAT_RATE_LIMIT", 20))
 
     @app.exception_handler(NotFoundError)
     def not_found(_: Request, exc: NotFoundError):

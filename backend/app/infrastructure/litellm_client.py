@@ -51,12 +51,20 @@ class LiteLLMClient:
     """
 
     def __init__(
-        self, model: str, api_key: str | None = None, mock_response: str | None = None, timeout: float = 60.0
+        self,
+        model: str,
+        api_key: str | None = None,
+        mock_response: str | None = None,
+        timeout: float = 60.0,
+        max_tokens: int = 2048,  # caps each reply's length (and cost); thinking tokens count towards it
+        num_retries: int = 2,  # LiteLLM retries rate limits, 5xx and timeouts before giving up
     ):
         self.model = model
         self.api_key = api_key
         self.mock_response = mock_response
         self.timeout = timeout
+        self.max_tokens = max_tokens
+        self.num_retries = num_retries
 
     def complete(self, messages: list[ChatMessage], tools: list[ToolSpec] | None = None) -> LLMReply:
         extra: dict[str, Any] = {"tools": [_tool_schema(t) for t in tools]} if tools else {}
@@ -67,6 +75,8 @@ class LiteLLMClient:
                 api_key=self.api_key,  # explicit key from config; None = LiteLLM's own env lookup
                 mock_response=self.mock_response,
                 timeout=self.timeout,
+                max_tokens=self.max_tokens,
+                num_retries=self.num_retries,
                 **extra,
             )
         # LiteLLM raises many provider-specific exception types; translate them all into the domain error.

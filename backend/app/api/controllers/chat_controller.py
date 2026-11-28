@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Request
 
+from app.api.rate_limit import chat_rate_limit
 from app.api.schemas import ChatRequest, ChatResponse
 from app.application.services.chat_service import ChatService
 from app.domain.llm import ChatMessage
@@ -17,7 +18,7 @@ Service = Annotated[ChatService, Depends(get_chat_service)]
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
 
-@router.post("", response_model=ChatResponse)
+@router.post("", response_model=ChatResponse, dependencies=[Depends(chat_rate_limit)])
 def send_chat(body: ChatRequest, svc: Service):
     reply = svc.reply([ChatMessage(m.role, m.content) for m in body.messages], ZoneInfo(body.timezone))
     return ChatResponse(reply=reply)

@@ -17,10 +17,10 @@ def make_client():
         pytest.skip("DODO_DB not set (see backend/.env.example)")
     schemas, clients = [], []
 
-    def make(llm=None) -> TestClient:
+    def make(llm=None, **app_options) -> TestClient:
         schema = f"test_{uuid.uuid4().hex[:10]}"
         schemas.append(schema)
-        client = TestClient(create_app(url, db_schema=schema, llm=llm))
+        client = TestClient(create_app(url, db_schema=schema, llm=llm, **app_options))
         client.__enter__()  # runs the lifespan, so the pool is closed on teardown
         clients.append(client)
         return client
