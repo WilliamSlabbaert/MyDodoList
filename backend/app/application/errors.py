@@ -2,4 +2,8 @@
 
 
 class NotFoundError(Exception):
-    pass
+    """-> 404"""
+
+
+class InvalidInputError(Exception):
+    """A business rule rejected the input (beyond what the API schema can check). -> 422"""

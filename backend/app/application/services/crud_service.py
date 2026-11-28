@@ -26,10 +26,14 @@ class CrudService(Generic[T]):
         return entity
 
     def create(self, entity: T) -> T:
-        return self.repo.add(entity)
+        return self.repo.add(self.validate(entity))
 
     def update(self, id: int, changes: dict[str, Any]) -> T:
-        return self.repo.update(replace(self.get(id), **changes))
+        return self.repo.update(self.validate(replace(self.get(id), **changes)))
+
+    def validate(self, entity: T) -> T:
+        """Hook for entity rules on create/update; return the (possibly normalized) entity or raise InvalidInputError."""
+        return entity
 
     def delete(self, id: int) -> None:
         if not self.repo.delete(id):

@@ -1,7 +1,10 @@
 import { invalidateAll } from '$app/navigation';
+import { userTimezone } from '#lib/dates.js';
 
 export type Task = { id: number; title: string; due: string | null; done: boolean };
-export type CalendarEvent = { id: number; title: string; date: string; time: string | null };
+/** As the API sends it: `starts_at` is a UTC instant ("...Z"); all-day events are 00:00Z of their date. */
+export type CalendarEvent = { id: number; title: string; starts_at: string; all_day: boolean };
+export type EventInput = { title: string; starts_at: string; all_day: boolean };
 
 type Fetch = typeof fetch;
 
@@ -25,12 +28,16 @@ function resource<T extends { id: number }, Create>(name: string) {
 }
 
 export const tasks = resource<Task, { title: string; due: string | null }>('tasks');
-export const events = resource<CalendarEvent, { title: string; date: string; time: string | null }>('events');
+export const events = resource<CalendarEvent, EventInput>('events');
 
 export type ChatTurn = { role: 'user' | 'assistant'; content: string };
 
+// The browser's timezone decides what "today" means for Dodo and how it reads event times.
 export const chat = (messages: ChatTurn[]) =>
-	request<{ reply: string }>('chat', { method: 'POST', body: JSON.stringify({ messages }) });
+	request<{ reply: string }>('chat', {
+		method: 'POST',
+		body: JSON.stringify({ messages, timezone: userTimezone() })
+	});
 
 /** Run a mutation, then reload page data. Returns an error message ('' on success). */
 export async function act(p: Promise<unknown>): Promise<string> {

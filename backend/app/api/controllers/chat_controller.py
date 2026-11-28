@@ -1,5 +1,6 @@
 """API layer: HTTP route for the assistant chat. Maps DTOs <-> ChatMessage and delegates to ChatService."""
 from typing import Annotated
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Request
 
@@ -18,5 +19,5 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 
 @router.post("", response_model=ChatResponse)
 def send_chat(body: ChatRequest, svc: Service):
-    reply = svc.reply([ChatMessage(m.role, m.content) for m in body.messages])
+    reply = svc.reply([ChatMessage(m.role, m.content) for m in body.messages], ZoneInfo(body.timezone))
     return ChatResponse(reply=reply)

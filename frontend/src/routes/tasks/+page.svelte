@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { act, tasks, type Task } from '#lib/api.js';
 	import { inRange, ymd } from '#lib/dates.js';
+	import DateInput from '#lib/DateInput.svelte';
 	import DateRangeFilter from '#lib/DateRangeFilter.svelte';
 	import Icon from '#lib/Icon.svelte';
 	import type { PageProps } from './$types';
@@ -47,8 +48,8 @@
 		<input class="sys-input sys-input--ghost sys-row__text min-h-9 min-w-0 flex-1" value={t.title} maxlength="500"
 			aria-label="Title" onchange={(e) => editTitle(t, e.currentTarget)} />
 		{#if overdue}<span class="sys-badge sys-badge--alert">Overdue</span>{/if}
-		<input type="date" class="sys-input sys-input--ghost sys-mono min-h-9 w-40 shrink-0" class:text-error={overdue}
-			value={t.due ?? ''} aria-label="Due date" onchange={(e) => patch(t, { due: e.currentTarget.value || null })} />
+		<DateInput value={t.due ?? ''} label="Due date" ghost compact class="w-40 shrink-0"
+			inputClass={overdue ? 'text-error' : ''} onchange={(v) => patch(t, { due: v || null })} />
 		<button class="sys-btn sys-btn--ghost sys-btn--danger sys-btn--sm sys-btn--square"
 			aria-label="Delete “{t.title}”" onclick={async () => (error = await act(tasks.remove(t.id)))}>
 			<Icon name="trash" class="size-4" />
@@ -90,7 +91,7 @@
 		<div class="flex flex-wrap gap-3">
 			<input class="sys-input min-w-0 flex-1 basis-60" bind:value={title} placeholder="What needs doing?"
 				required maxlength="500" aria-label="New task title" />
-			<input type="date" class="sys-input sys-mono w-44" bind:value={due} aria-label="Due date (optional)" />
+			<DateInput bind:value={due} label="Due date (optional)" class="w-44" />
 			<button class="sys-btn sys-btn--primary">Add task</button>
 		</div>
 	</form>

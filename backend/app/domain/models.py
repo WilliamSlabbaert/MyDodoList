@@ -15,5 +15,7 @@ class Task:
 class Event:
     id: int | None
     title: str
-    date: dt.date
-    time: dt.time | None = None
+    starts_at: dt.datetime  # timezone-aware, stored and returned in UTC
+    # All-day events belong to a calendar date, not an instant: starts_at is 00:00 UTC of that date and is
+    # never shifted into the viewer's timezone (see local_date in event_service).
+    all_day: bool = False

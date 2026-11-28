@@ -1,4 +1,5 @@
 """Infrastructure layer: Postgres implementations of the domain Repository port."""
+import datetime as dt
 import re
 from dataclasses import replace
 from typing import Any
@@ -40,10 +41,10 @@ class Database:
                 )""")
             conn.execute(f"""
                 CREATE TABLE IF NOT EXISTS {events} (
-                    id    INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-                    title TEXT NOT NULL,
-                    date  DATE NOT NULL,
-                    time  TIME
+                    id        INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                    title     TEXT        NOT NULL,
+                    starts_at TIMESTAMPTZ NOT NULL,
+                    all_day   BOOLEAN     NOT NULL DEFAULT FALSE
                 )""")
 
     def table(self, name: str) -> str:
@@ -94,31 +95,35 @@ class PostgresTaskRepository:
         return self.db.execute(f"DELETE FROM {self.t} WHERE id = %s", (id,)) > 0
 
 
+def _event(row: dict[str, Any]) -> Event:
+    # psycopg returns timestamptz in the session's timezone; the domain always works in UTC.
+    return Event(id=row["id"], title=row["title"], starts_at=row["starts_at"].astimezone(dt.UTC), all_day=row["all_day"])
+
+
 class PostgresEventRepository:
     def __init__(self, db: Database):
         self.db = db
         self.t = db.table("events")
 
     def list(self) -> list[Event]:
-        # All-day events (time NULL) first within a day, matching the frontend's sort.
-        rows = self.db.query(f"SELECT id, title, date, time FROM {self.t} ORDER BY date, time NULLS FIRST, id")
-        return [Event(**r) for r in rows]
+        rows = self.db.query(f"SELECT id, title, starts_at, all_day FROM {self.t} ORDER BY starts_at, id")
+        return [_event(r) for r in rows]
 
     def get(self, id: int) -> Event | None:
-        rows = self.db.query(f"SELECT id, title, date, time FROM {self.t} WHERE id = %s", (id,))
-        return Event(**rows[0]) if rows else None
+        rows = self.db.query(f"SELECT id, title, starts_at, all_day FROM {self.t} WHERE id = %s", (id,))
+        return _event(rows[0]) if rows else None
 
     def add(self, event: Event) -> Event:
         row = self.db.query(
-            f"INSERT INTO {self.t} (title, date, time) VALUES (%s, %s, %s) RETURNING id",
-            (event.title, event.date, event.time),
+            f"INSERT INTO {self.t} (title, starts_at, all_day) VALUES (%s, %s, %s) RETURNING id",
+            (event.title, event.starts_at, event.all_day),
         )[0]
         return replace(event, id=row["id"])
 
     def update(self, event: Event) -> Event:
         self.db.execute(
-            f"UPDATE {self.t} SET title = %s, date = %s, time = %s WHERE id = %s",
-            (event.title, event.date, event.time, event.id),
+            f"UPDATE {self.t} SET title = %s, starts_at = %s, all_day = %s WHERE id = %s",
+            (event.title, event.starts_at, event.all_day, event.id),
         )
         return event
 

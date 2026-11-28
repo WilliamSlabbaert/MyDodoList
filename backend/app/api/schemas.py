@@ -1,8 +1,9 @@
 """API layer: request/response DTOs and validation at the trust boundary."""
 import datetime as dt
 from typing import Annotated, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 
@@ -29,22 +30,24 @@ class TaskOut(BaseModel):
 
 class EventCreate(BaseModel):
     title: Title
-    date: dt.date
-    time: dt.time | None = None
+    # Timed events: the instant with its offset, e.g. 2026-12-03T19:30:00+01:00 (stored as UTC).
+    # All-day events: all_day=true and 00:00 UTC of the date, e.g. 2026-12-08T00:00:00Z.
+    starts_at: AwareDatetime
+    all_day: bool = False
 
 
 class EventUpdate(BaseModel):
     title: Title = None
-    date: dt.date = None
-    time: dt.time | None = None  # null makes it an all-day event
+    starts_at: AwareDatetime = None
+    all_day: bool = None
 
 
 class EventOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
     title: str
-    date: dt.date
-    time: dt.time | None
+    starts_at: dt.datetime  # always UTC ("...Z")
+    all_day: bool
 
 
 class ChatMessageIn(BaseModel):
@@ -55,6 +58,17 @@ class ChatMessageIn(BaseModel):
 
 class ChatRequest(BaseModel):
     messages: list[ChatMessageIn] = Field(min_length=1, max_length=50)
+    # The browser's IANA timezone (e.g. "Europe/Brussels"): decides what "today" is and how event times read.
+    timezone: str = "UTC"
+
+    @field_validator("timezone")
+    @classmethod
+    def _known_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"unknown timezone {value!r}") from exc
+        return value
 
 
 class ChatResponse(BaseModel):

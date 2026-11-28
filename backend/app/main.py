@@ -12,7 +12,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from app.api.controllers import chat_controller, event_controller, todo_controller
-from app.application.errors import NotFoundError
+from app.application.errors import InvalidInputError, NotFoundError
 from app.application.services.chat_service import ChatService
 from app.application.services.chat_tools import ChatTools
 from app.application.services.event_service import EventService
@@ -67,6 +67,10 @@ def create_app(db_url: str | None = None, db_schema: str = "public", llm: LLMCli
     @app.exception_handler(NotFoundError)
     def not_found(_: Request, exc: NotFoundError):
         return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+    @app.exception_handler(InvalidInputError)
+    def invalid_input(_: Request, exc: InvalidInputError):
+        return JSONResponse(status_code=422, content={"detail": str(exc)})
 
     @app.exception_handler(LLMUnavailableError)
     def llm_unavailable(_: Request, _exc: LLMUnavailableError):
