@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { act, tasks, type Task } from '#lib/api.js';
-	import { ymd } from '#lib/dates.js';
+	import { inRange, ymd } from '#lib/dates.js';
+	import DateRangeFilter from '#lib/DateRangeFilter.svelte';
 	import Icon from '#lib/Icon.svelte';
 	import type { PageProps } from './$types';
 
@@ -14,6 +15,13 @@
 	const done = $derived(data.tasks.filter((t) => t.done));
 	const overdueCount = $derived(open.filter((t) => t.due && t.due < today).length);
 	const pct = $derived(data.tasks.length ? Math.round((done.length / data.tasks.length) * 100) : 0);
+
+	// Date-range filter (by due date) applies to the lists only; the stats above stay an overview of everything.
+	let from = $state('');
+	let to = $state('');
+	const filtering = $derived(!!(from || to));
+	const openShown = $derived(open.filter((t) => inRange(t.due, from, to)));
+	const doneShown = $derived(done.filter((t) => inRange(t.due, from, to)));
 
 	async function add(e: SubmitEvent) {
 		e.preventDefault();
@@ -97,19 +105,21 @@
 			<p class="sys-muted">Add your first task above.</p>
 		</section>
 	{:else}
+		<DateRangeFilter bind:from bind:to />
+
 		<section class="sys-window sys-window--plain p-0">
-			<h2 class="sys-title m-0 px-4 pt-3">Open <span class="sys-mono sys-muted font-normal">{open.length}</span></h2>
-			{#if open.length}
-				<ul>{#each open as t (t.id)}{@render row(t)}{/each}</ul>
+			<h2 class="sys-title m-0 px-4 pt-3">Open <span class="sys-mono sys-muted font-normal">{openShown.length}</span></h2>
+			{#if openShown.length}
+				<ul>{#each openShown as t (t.id)}{@render row(t)}{/each}</ul>
 			{:else}
-				<p class="sys-muted px-4 py-6 text-center">All caught up.</p>
+				<p class="sys-muted px-4 py-6 text-center">{filtering ? 'No open tasks due in this date range.' : 'All caught up.'}</p>
 			{/if}
 		</section>
 
-		{#if done.length}
+		{#if doneShown.length}
 			<section class="sys-window sys-window--plain sys-tone-success p-0">
-				<h2 class="sys-title m-0 px-4 pt-3">Completed <span class="sys-mono sys-muted font-normal">{done.length}</span></h2>
-				<ul>{#each done as t (t.id)}{@render row(t)}{/each}</ul>
+				<h2 class="sys-title m-0 px-4 pt-3">Completed <span class="sys-mono sys-muted font-normal">{doneShown.length}</span></h2>
+				<ul>{#each doneShown as t (t.id)}{@render row(t)}{/each}</ul>
 			</section>
 		{/if}
 	{/if}

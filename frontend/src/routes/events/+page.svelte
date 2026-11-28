@@ -2,8 +2,9 @@
 	import { page } from '$app/state';
 	import { act, events, type CalendarEvent } from '#lib/api.js';
 	import Calendar from '#lib/Calendar.svelte';
+	import DateRangeFilter from '#lib/DateRangeFilter.svelte';
 	import Icon from '#lib/Icon.svelte';
-	import { addDays, DATE_RE, fmt, parseYmd, startOfWeek, ymd } from '#lib/dates.js';
+	import { addDays, DATE_RE, fmt, inRange, parseYmd, startOfWeek, ymd } from '#lib/dates.js';
 	import type { PageProps } from './$types';
 
 	type View = 'list' | 'month' | 'week';
@@ -35,10 +36,16 @@
 	const today = ymd(new Date());
 
 	const upcoming = $derived(data.events.filter((ev) => ev.date >= today).length);
+
+	// Date-range filter for the list view; the calendar views keep their own month/week navigation.
+	let from = $state('');
+	let to = $state('');
+	const filtering = $derived(!!(from || to));
+
 	// Events arrive sorted by date, time, so consecutive grouping is enough.
 	const groups = $derived.by(() => {
 		const g: { date: string; items: CalendarEvent[] }[] = [];
-		for (const ev of data.events) {
+		for (const ev of data.events.filter((e) => inRange(e.date, from, to))) {
 			if (g.at(-1)?.date !== ev.date) g.push({ date: ev.date, items: [] });
 			g.at(-1)!.items.push(ev);
 		}
@@ -112,6 +119,8 @@
 					<Icon name="chevron-right" class="size-4" />
 				</a>
 			</div>
+		{:else}
+			<div class="sm:ml-auto"><DateRangeFilter bind:from bind:to /></div>
 		{/if}
 	</div>
 
@@ -143,8 +152,13 @@
 				</section>
 			{:else}
 				<div class="px-4 py-12 text-center">
-					<p>No events yet.</p>
-					<p class="sys-muted">Add one above.</p>
+					{#if filtering}
+						<p>No events in this date range.</p>
+						<p class="sys-muted">Change the dates or clear the filter.</p>
+					{:else}
+						<p>No events yet.</p>
+						<p class="sys-muted">Add one above.</p>
+					{/if}
 				</div>
 			{/each}
 		</div>

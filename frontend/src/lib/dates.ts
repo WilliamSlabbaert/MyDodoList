@@ -11,3 +11,7 @@ export const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMo
 export const startOfWeek = (d: Date) => addDays(d, -((d.getDay() + 6) % 7)); // Monday
 export const fmt = (d: Date, o: Intl.DateTimeFormatOptions) => d.toLocaleDateString(undefined, o);
 export const hhmm = (t: string | null) => (t ? t.slice(0, 5) : '');
+
+/** Is `date` within [from, to]? Empty bounds are open; no range at all matches everything, including undated items. */
+export const inRange = (date: string | null, from: string, to: string) =>
+	(!from && !to) || (!!date && (!from || date >= from) && (!to || date <= to));
