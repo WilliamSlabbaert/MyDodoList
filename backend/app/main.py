@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 
+from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
@@ -16,6 +17,9 @@ from app.infrastructure.sqlite import Database, SqliteEventRepository, SqliteTas
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
+# Settings: backend/.env (gitignored; template in .env.example). Real environment variables win over the file.
+load_dotenv(BACKEND_DIR / ".env")
+
 OFFLINE_REPLY = "I'm not connected to an AI provider yet. This reply comes from the backend's offline mock."
 
 
@@ -29,7 +33,8 @@ def default_llm() -> LLMClient:
 
 
 def create_app(db_path: str | None = None, llm: LLMClient | None = None) -> FastAPI:
-    db = Database(db_path or os.environ.get("DODO_DB", str(BACKEND_DIR / "dodo.db")))
+    # `or` (not a get() default) so an empty `DODO_DB=` line in .env also falls back to the default file.
+    db = Database(db_path or os.environ.get("DODO_DB") or str(BACKEND_DIR / "dodo.db"))
 
     app = FastAPI(title="MyDodoList")
     app.state.todo_service = TodoService(SqliteTaskRepository(db))
@@ -41,7 +46,7 @@ def create_app(db_path: str | None = None, llm: LLMClient | None = None) -> Fast
         return JSONResponse(status_code=404, content={"detail": str(exc)})
 
     @app.exception_handler(LLMUnavailableError)
-    def llm_unavailable(_: Request, exc: LLMUnavailableError):
+    def llm_unavailable(_: Request, _exc: LLMUnavailableError):
         # Provider details are logged by the client; the browser gets a generic message.
         return JSONResponse(status_code=503, content={"detail": "The assistant is unavailable right now."})
 

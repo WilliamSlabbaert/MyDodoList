@@ -1,9 +1,9 @@
 import tailwindcss from '@tailwindcss/vite';
 import adapter from '@sveltejs/adapter-auto';
 import { sveltekit } from '@sveltejs/kit/vite';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
 	plugins: [
 		tailwindcss(),
 		sveltekit({
@@ -17,6 +17,7 @@ export default defineConfig({
 	],
 	server: {
 		// FastAPI backend (uvicorn app.main:app) — same-origin in dev, no CORS needed.
-		proxy: { '/api': process.env.API_URL ?? 'http://127.0.0.1:8000' }
+		// API_URL comes from frontend/.env (template in .env.example) or the real environment.
+		proxy: { '/api': loadEnv(mode, process.cwd(), '').API_URL || 'http://127.0.0.1:8000' }
 	}
-});
+}));

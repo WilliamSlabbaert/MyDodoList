@@ -1,5 +1,6 @@
 fastapi>=0.115
 uvicorn>=0.30
+python-dotenv>=1.0
 litellm>=1.111
 h2>=4.1  # imported by litellm at load time but not declared in its metadata
 # tests
