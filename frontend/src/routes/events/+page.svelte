@@ -1,11 +1,12 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { act, events } from '#lib/api.js';
+	import { act, attachments, events, MAX_EVENT_FILE_BYTES, MAX_EVENT_FILES } from '#lib/api.js';
 	import Calendar from '#lib/Calendar.svelte';
 	import DateInput from '#lib/DateInput.svelte';
 	import DateRangeFilter from '#lib/DateRangeFilter.svelte';
 	import Icon from '#lib/Icon.svelte';
 	import EventDetails from '#lib/EventDetails.svelte';
+	import { fileSize } from '#lib/files.js';
 	import Modal from '#lib/Modal.svelte';
 	import {
 		addDays, DATE_RE, dmy, fmt, fmtDate, fromLocal, inRange, parseYmd, startOfWeek, toLocal, tzLabel,
@@ -78,19 +79,48 @@
 	let title = $state('');
 	let date = $state('');
 	let time = $state('');
+	let location = $state('');
+	let files = $state<File[]>([]);
 	let addError = $state('');
+	// Shown on the page when the event was created but a file couldn't be uploaded (the popup is already closed,
+	// so clicking "Add event" again can't create a duplicate).
+	let uploadNotice = $state('');
 
 	function openAdd(day = '') {
-		title = time = addError = '';
+		title = time = location = addError = '';
+		files = [];
 		date = day;
 		adding = true;
 	}
 
+	function pickFiles(list: FileList | null) {
+		const picked = [...(list ?? [])];
+		addError = '';
+		if (picked.length > MAX_EVENT_FILES) addError = `An event can have at most ${MAX_EVENT_FILES} files.`;
+		const tooBig = picked.find((f) => f.size > MAX_EVENT_FILE_BYTES);
+		if (tooBig) addError = `“${tooBig.name}” is larger than ${fileSize(MAX_EVENT_FILE_BYTES)}.`;
+		files = addError ? [] : picked;
+	}
+
+	// Create the event first (files need its id), then upload its files one by one.
 	async function add(e: SubmitEvent) {
 		e.preventDefault();
 		if (!title.trim() || !date) return;
-		addError = await act(events.create({ title: title.trim(), ...fromLocal(date, time || null) }));
-		if (!addError) adding = false;
+		const input = { title: title.trim(), location: location.trim() || null, ...fromLocal(date, time || null) };
+		const failed: string[] = [];
+		addError = await act(
+			(async () => {
+				const created = await events.create(input);
+				for (const file of files) {
+					await attachments.upload(created.id, file).catch((err: Error) => failed.push(err.message));
+				}
+			})()
+		);
+		if (addError) return;
+		adding = false;
+		uploadNotice = failed.length
+			? `“${input.title}” was added, but some files weren't: ${failed.join('; ')}. Open the event to try again.`
+			: '';
 	}
 </script>
 
@@ -125,6 +155,19 @@
 				</label>
 			</div>
 			<p class="sys-muted -mt-2 text-xs">Leave the time empty for an all-day event. Times are in {timezone}.</p>
+			<label class="flex flex-col gap-1">
+				<span class="sys-label">Location (optional)</span>
+				<input bind:value={location} class="sys-input" maxlength="200" placeholder="Address or place" />
+			</label>
+			<label class="flex flex-col gap-1">
+				<span class="sys-label">Files (optional)</span>
+				<input type="file" multiple class="file-input file-input-sm w-full" onchange={(e) => pickFiles(e.currentTarget.files)} />
+				<span class="sys-muted text-xs">
+					{files.length
+						? files.map((f) => `${f.name} (${fileSize(f.size)})`).join(', ')
+						: `Up to ${MAX_EVENT_FILES} files, ${fileSize(MAX_EVENT_FILE_BYTES)} each.`}
+				</span>
+			</label>
 			{#if addError}<p class="text-sm text-error" role="alert">{addError}</p>{/if}
 			<div class="flex justify-end gap-2">
 				<button type="button" class="sys-btn sys-btn--ghost" onclick={() => (adding = false)}>Cancel</button>
@@ -134,6 +177,14 @@
 	</Modal>
 
 	<EventDetails bind:event={selected} />
+
+	{#if uploadNotice}
+		<div class="sys-window sys-window--plain flex items-start gap-3 px-4 py-3 text-sm" role="alert">
+			<p class="flex-1 text-error">{uploadNotice}</p>
+			<button type="button" class="sys-btn sys-btn--ghost sys-btn--sm sys-btn--square" aria-label="Dismiss"
+				onclick={() => (uploadNotice = '')}><Icon name="close" class="size-3" /></button>
+		</div>
+	{/if}
 
 	<div class="flex flex-wrap items-center gap-3" data-sveltekit-noscroll data-sveltekit-keepfocus>
 		<nav class="sys-tabs" aria-label="Event views">
@@ -176,7 +227,14 @@
 									{:else}
 										<span class="sys-badge sys-badge--d w-16 shrink-0 justify-center">All day</span>
 									{/if}
-									<span class="min-w-0 flex-1 truncate">{ev.title}</span>
+									<span class="min-w-0 flex-1 truncate">
+										{ev.title}
+										{#if ev.location}
+											<span class="sys-muted ml-2 inline-flex items-center gap-1 text-xs">
+												<Icon name="map-pin" class="size-3" />{ev.location}
+											</span>
+										{/if}
+									</span>
 									<Icon name="chevron-right" class="sys-muted size-4 shrink-0" />
 								</button>
 							</li>

@@ -2,7 +2,7 @@
 import datetime as dt
 from typing import Protocol, TypeVar
 
-from app.domain.models import Event, EventCounts, Task, TaskCounts
+from app.domain.models import Attachment, Event, EventCounts, Task, TaskCounts
 
 T = TypeVar("T")
 
@@ -52,4 +52,24 @@ class EventRepository(Repository[Event], Protocol):
     def counts(self, windows: tuple[Window, Window] | None, now: dt.datetime, today_all_day: dt.datetime) -> EventCounts:
         """Counts over all events, or only those in (timed, all_day) windows. A timed event is past when it started
         before `now`; an all-day event when its date is before `today_all_day` (00:00 UTC of the viewer's today)."""
+        ...
+
+
+class AttachmentRepository(Protocol):
+    """Files on events. Every call is scoped to one event, so an id from another event never matches."""
+
+    def list_for_event(self, event_id: int) -> list[Attachment]:
+        """The event's attachments (metadata only), oldest first."""
+        ...
+
+    def add(self, event_id: int, filename: str, content_type: str, data: bytes) -> Attachment:
+        """Store a file on the event and return its metadata."""
+        ...
+
+    def get_file(self, event_id: int, attachment_id: int) -> tuple[Attachment, bytes] | None:
+        """Metadata plus the file's bytes, or None when it doesn't exist on this event."""
+        ...
+
+    def delete(self, event_id: int, attachment_id: int) -> bool:
+        """True if the file was removed, False if it didn't exist on this event."""
         ...

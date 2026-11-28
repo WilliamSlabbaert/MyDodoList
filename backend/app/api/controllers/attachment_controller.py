@@ -1,0 +1,49 @@
+"""API layer: HTTP routes for files attached to an event. Delegates to AttachmentService."""
+from typing import Annotated
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, Request, Response, UploadFile
+
+from app.api.schemas import AttachmentOut
+from app.application.services.attachment_service import MAX_ATTACHMENT_BYTES, AttachmentService
+from app.domain.models import Attachment
+
+
+def get_attachment_service(request: Request) -> AttachmentService:
+    return request.app.state.attachment_service
+
+
+Service = Annotated[AttachmentService, Depends(get_attachment_service)]
+router = APIRouter(prefix="/api/events/{event_id}/attachments", tags=["attachments"])
+
+
+@router.get("", response_model=list[AttachmentOut])
+def list_attachments(event_id: int, svc: Service) -> list[Attachment]:
+    return svc.list(event_id)
+
+
+@router.post("", response_model=AttachmentOut, status_code=201)
+async def upload_attachment(event_id: int, file: UploadFile, svc: Service) -> Attachment:
+    # Read one byte past the limit: enough for the service to reject an oversized file without
+    # loading all of it into memory.
+    data = await file.read(MAX_ATTACHMENT_BYTES + 1)
+    return svc.add(event_id, file.filename or "file", file.content_type or "", data)
+
+
+@router.get("/{attachment_id}")
+def download_attachment(event_id: int, attachment_id: int, svc: Service) -> Response:
+    attachment, data = svc.get_file(event_id, attachment_id)
+    # Always a download, never rendered: an uploaded HTML or SVG file must not run as a page on our origin.
+    return Response(
+        content=data,
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(attachment.filename)}",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.delete("/{attachment_id}", status_code=204)
+def delete_attachment(event_id: int, attachment_id: int, svc: Service) -> None:
+    svc.delete(event_id, attachment_id)

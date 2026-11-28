@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+Location = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
 
 class TaskCreate(BaseModel):
@@ -34,12 +35,14 @@ class EventCreate(BaseModel):
     # All-day events: all_day=true and 00:00 UTC of the date, e.g. 2026-12-08T00:00:00Z.
     starts_at: AwareDatetime
     all_day: bool = False
+    location: Location | None = None
 
 
 class EventUpdate(BaseModel):
     title: Title = None
     starts_at: AwareDatetime = None
     all_day: bool = None
+    location: Location | None = None  # null clears the location
 
 
 class EventOut(BaseModel):
@@ -48,6 +51,17 @@ class EventOut(BaseModel):
     title: str
     starts_at: dt.datetime  # always UTC ("...Z")
     all_day: bool
+    location: str | None
+
+
+class AttachmentOut(BaseModel):
+    """File metadata; the bytes come from GET /api/events/{event_id}/attachments/{id}."""
+
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    filename: str
+    content_type: str
+    size: int
 
 
 class ChatMessageIn(BaseModel):

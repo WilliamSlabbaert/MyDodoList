@@ -1,4 +1,5 @@
 fastapi>=0.115
+python-multipart>=0.0.20  # file uploads (UploadFile) for event attachments
 uvicorn>=0.30
 python-dotenv>=1.0
 tzdata>=2024.1  # IANA timezone database for zoneinfo (Windows has none built in)

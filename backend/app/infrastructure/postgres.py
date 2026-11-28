@@ -11,7 +11,7 @@ from typing import Any
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
-from app.domain.models import Event, EventCounts, Task, TaskCounts
+from app.domain.models import Attachment, Event, EventCounts, Task, TaskCounts
 from app.domain.repositories import Window
 
 _IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
@@ -34,7 +34,7 @@ class Database:
         self.pool = ConnectionPool(
             url, min_size=1, max_size=5, open=True, kwargs={"prepare_threshold": None, "row_factory": dict_row}
         )
-        tasks, events = self.table("tasks"), self.table("events")
+        tasks, events, attachments = self.table("tasks"), self.table("events"), self.table("event_attachments")
         with self.pool.connection() as conn:
             conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
             conn.execute(f"""
@@ -49,8 +49,23 @@ class Database:
                     id        INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
                     title     TEXT        NOT NULL,
                     starts_at TIMESTAMPTZ NOT NULL,
-                    all_day   BOOLEAN     NOT NULL DEFAULT FALSE
+                    all_day   BOOLEAN     NOT NULL DEFAULT FALSE,
+                    location  TEXT
                 )""")
+            # Databases created before `location` existed get the column added in place (safe to repeat).
+            conn.execute(f"ALTER TABLE {events} ADD COLUMN IF NOT EXISTS location TEXT")
+            # Files live in their own table so listing events never loads file bytes.
+            # ON DELETE CASCADE: deleting an event deletes its files too.
+            conn.execute(f"""
+                CREATE TABLE IF NOT EXISTS {attachments} (
+                    id           INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                    event_id     INTEGER NOT NULL REFERENCES {events} (id) ON DELETE CASCADE,
+                    filename     TEXT    NOT NULL,
+                    content_type TEXT    NOT NULL,
+                    size         INTEGER NOT NULL,
+                    data         BYTEA   NOT NULL
+                )""")
+            conn.execute(f"CREATE INDEX IF NOT EXISTS event_attachments_event_idx ON {attachments} (event_id)")
             # Date-range queries (the chatbot's tools) hit these instead of scanning whole tables.
             conn.execute(f"CREATE INDEX IF NOT EXISTS tasks_due_idx ON {tasks} (due)")
             conn.execute(f"CREATE INDEX IF NOT EXISTS events_starts_at_idx ON {events} (starts_at)")
@@ -128,9 +143,18 @@ class PostgresTaskRepository:
 _IN_WINDOWS = "((NOT all_day AND starts_at >= %s AND starts_at < %s) OR (all_day AND starts_at >= %s AND starts_at < %s))"
 
 
+_EVENT_COLUMNS = "id, title, starts_at, all_day, location"
+
+
 def _event_from_row(row: dict[str, Any]) -> Event:
     # psycopg returns timestamptz in the session's timezone; the domain always works in UTC.
-    return Event(id=row["id"], title=row["title"], starts_at=row["starts_at"].astimezone(dt.UTC), all_day=row["all_day"])
+    return Event(
+        id=row["id"],
+        title=row["title"],
+        starts_at=row["starts_at"].astimezone(dt.UTC),
+        all_day=row["all_day"],
+        location=row["location"],
+    )
 
 
 class PostgresEventRepository:
@@ -141,16 +165,16 @@ class PostgresEventRepository:
         self.table = db.table("events")
 
     def list(self) -> list[Event]:
-        rows = self.db.query(f"SELECT id, title, starts_at, all_day FROM {self.table} ORDER BY starts_at, id")
+        rows = self.db.query(f"SELECT {_EVENT_COLUMNS} FROM {self.table} ORDER BY starts_at, id")
         return [_event_from_row(r) for r in rows]
 
     def get(self, id: int) -> Event | None:
-        rows = self.db.query(f"SELECT id, title, starts_at, all_day FROM {self.table} WHERE id = %s", (id,))
+        rows = self.db.query(f"SELECT {_EVENT_COLUMNS} FROM {self.table} WHERE id = %s", (id,))
         return _event_from_row(rows[0]) if rows else None
 
     def list_starting_between(self, timed: Window, all_day: Window, limit: int) -> list[Event]:
         rows = self.db.query(
-            f"SELECT id, title, starts_at, all_day FROM {self.table} WHERE {_IN_WINDOWS} ORDER BY starts_at, id LIMIT %s",
+            f"SELECT {_EVENT_COLUMNS} FROM {self.table} WHERE {_IN_WINDOWS} ORDER BY starts_at, id LIMIT %s",
             (*timed, *all_day, limit),
         )
         return [_event_from_row(r) for r in rows]
@@ -170,17 +194,55 @@ class PostgresEventRepository:
 
     def add(self, event: Event) -> Event:
         row = self.db.query(
-            f"INSERT INTO {self.table} (title, starts_at, all_day) VALUES (%s, %s, %s) RETURNING id",
-            (event.title, event.starts_at, event.all_day),
+            f"INSERT INTO {self.table} (title, starts_at, all_day, location) VALUES (%s, %s, %s, %s) RETURNING id",
+            (event.title, event.starts_at, event.all_day, event.location),
         )[0]
         return replace(event, id=row["id"])
 
     def update(self, event: Event) -> Event:
         self.db.execute(
-            f"UPDATE {self.table} SET title = %s, starts_at = %s, all_day = %s WHERE id = %s",
-            (event.title, event.starts_at, event.all_day, event.id),
+            f"UPDATE {self.table} SET title = %s, starts_at = %s, all_day = %s, location = %s WHERE id = %s",
+            (event.title, event.starts_at, event.all_day, event.location, event.id),
         )
         return event
 
     def delete(self, id: int) -> bool:
         return self.db.execute(f"DELETE FROM {self.table} WHERE id = %s", (id,)) > 0
+
+
+_ATTACHMENT_COLUMNS = "id, event_id, filename, content_type, size"  # everything except the bytes
+
+
+class PostgresAttachmentRepository:
+    """AttachmentRepository on Postgres (contracts documented on the port in domain/repositories.py)."""
+
+    def __init__(self, db: Database) -> None:
+        self.db = db
+        self.table = db.table("event_attachments")
+
+    def list_for_event(self, event_id: int) -> list[Attachment]:
+        rows = self.db.query(f"SELECT {_ATTACHMENT_COLUMNS} FROM {self.table} WHERE event_id = %s ORDER BY id", (event_id,))
+        return [Attachment(**r) for r in rows]
+
+    def add(self, event_id: int, filename: str, content_type: str, data: bytes) -> Attachment:
+        row = self.db.query(
+            f"""INSERT INTO {self.table} (event_id, filename, content_type, size, data)
+                VALUES (%s, %s, %s, %s, %s) RETURNING {_ATTACHMENT_COLUMNS}""",
+            (event_id, filename, content_type, len(data), data),
+        )[0]
+        return Attachment(**row)
+
+    def get_file(self, event_id: int, attachment_id: int) -> tuple[Attachment, bytes] | None:
+        rows = self.db.query(
+            f"SELECT {_ATTACHMENT_COLUMNS}, data FROM {self.table} WHERE event_id = %s AND id = %s",
+            (event_id, attachment_id),
+        )
+        if not rows:
+            return None
+        row = rows[0]
+        data = bytes(row.pop("data"))  # psycopg returns BYTEA as bytes or memoryview
+        return Attachment(**row), data
+
+    def delete(self, event_id: int, attachment_id: int) -> bool:
+        deleted = self.db.execute(f"DELETE FROM {self.table} WHERE event_id = %s AND id = %s", (event_id, attachment_id))
+        return deleted > 0

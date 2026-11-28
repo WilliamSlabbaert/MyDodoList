@@ -6,6 +6,7 @@
 	import { invalidateAll } from '$app/navigation';
 	import { chat, type ChatAction, type ChatTurn } from '#lib/api.js';
 	import { dmy } from '#lib/dates.js';
+	import { fileSize } from '#lib/files.js';
 	import { renderMarkdown } from '#lib/markdown.js';
 
 	// `local`: greeting and error notes shown in the UI but never sent to the model.
@@ -93,9 +94,6 @@
 	let pending = $state<File[]>([]);
 	let fileError = $state('');
 	let filePicker: HTMLInputElement | undefined = $state();
-
-	const fileSize = (bytes: number) =>
-		bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
 	function addFiles(list: FileList | null | undefined) {
 		fileError = '';

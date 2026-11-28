@@ -123,7 +123,9 @@ def test_chat_creates_task_and_events(make_client):
     llm = FakeLLM(
         [
             ToolCall("t", "create_task", {"title": "  Buy milk ", "due": "2026-12-05"}),
-            ToolCall("e", "create_event", {"title": "Dentist", "date": "2026-12-03", "time": "14:30"}),
+            ToolCall(
+                "e", "create_event", {"title": "Dentist", "date": "2026-12-03", "time": "14:30", "location": " Main St 5 "}
+            ),
             ToolCall("a", "create_event", {"title": "Holiday", "date": "2026-12-08"}),  # no time -> all day
         ],
         "Added them.",
@@ -147,7 +149,10 @@ def test_chat_creates_task_and_events(make_client):
     assert events["Dentist"]["all_day"] is False
     assert as_utc(events["Holiday"]["starts_at"]) == dt.datetime(2026, 12, 8, tzinfo=dt.UTC)
     assert events["Holiday"]["all_day"]
-    assert tool_results(llm)["e"] == {"created_event": {"title": "Dentist", "date": "2026-12-03", "time": "14:30"}}
+    assert (events["Dentist"]["location"], events["Holiday"]["location"]) == ("Main St 5", None)
+    assert tool_results(llm)["e"] == {
+        "created_event": {"title": "Dentist", "date": "2026-12-03", "time": "14:30", "location": "Main St 5"}
+    }
 
 
 def test_chat_create_validation(make_client):

@@ -23,6 +23,7 @@ WRITE_TOOLS = frozenset({"create_task", "create_event"})
 MAX_RESULTS = 50  # rows per tool call
 MAX_RANGE_DAYS = 31  # longest date range a single call may cover
 MAX_TITLE = 500  # same limit as the API's Title type
+MAX_LOCATION = 200  # same limit as the API's Location type
 _HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
@@ -114,6 +115,10 @@ SPECS = [
                 "title": {"type": "string", "description": f"Short event title, at most {MAX_TITLE} characters."},
                 "date": {"type": "string", "description": "Event date, YYYY-MM-DD."},
                 "time": {"type": "string", "description": "Optional start time, 24-hour HH:MM in the user's timezone."},
+                "location": {
+                    "type": "string",
+                    "description": f"Optional place or address, at most {MAX_LOCATION} characters.",
+                },
             },
             "required": ["title", "date"],
             "additionalProperties": False,
@@ -135,6 +140,17 @@ def _title(args: dict[str, Any]) -> str:
     if len(title.strip()) > MAX_TITLE:
         raise ValueError(f"'title' can be at most {MAX_TITLE} characters")
     return title.strip()
+
+
+def _location(args: dict[str, Any]) -> str | None:
+    location = args.get("location")
+    if location is None or (isinstance(location, str) and not location.strip()):
+        return None
+    if not isinstance(location, str):
+        raise ValueError("'location' must be text")
+    if len(location.strip()) > MAX_LOCATION:
+        raise ValueError(f"'location' can be at most {MAX_LOCATION} characters")
+    return location.strip()
 
 
 def _parse_dates(args: dict[str, Any]) -> tuple[dt.date, dt.date]:
@@ -167,6 +183,18 @@ def _optional_range(args: dict[str, Any]) -> tuple[dt.date | None, dt.date | Non
 
 def _scope(start: dt.date | None, end: dt.date | None) -> dict[str, str] | str:
     return {"from": start.isoformat(), "to": end.isoformat()} if start and end else "all"
+
+
+def _event_for_model(event: Event, tz: ZoneInfo) -> dict[str, Any]:
+    """An event as the model sees it: local date and time; location only when set (fewer tokens)."""
+    item = {
+        "title": event.title,
+        "date": local_date(event, tz).isoformat(),
+        "time": None if event.all_day else event.starts_at.astimezone(tz).strftime("%H:%M"),
+    }
+    if event.location:
+        item["location"] = event.location
+    return item
 
 
 def _error(message: str) -> ToolResult:
@@ -219,14 +247,7 @@ class ChatTools:
         start, end = _required_range(args, {"from", "to"})
         events = self.events.list_between(start, end, tz, limit=MAX_RESULTS + 1)  # +1 reveals truncation
         payload = {
-            "events": [
-                {
-                    "title": e.title,
-                    "date": local_date(e, tz).isoformat(),
-                    "time": None if e.all_day else e.starts_at.astimezone(tz).strftime("%H:%M"),
-                }
-                for e in events[:MAX_RESULTS]
-            ],
+            "events": [_event_for_model(e, tz) for e in events[:MAX_RESULTS]],
             "truncated": len(events) > MAX_RESULTS,
         }
         return ToolResult(json.dumps(payload))
@@ -252,8 +273,9 @@ class ChatTools:
         return ToolResult(json.dumps({"created_task": created}), action)
 
     def _create_event(self, args: dict[str, Any], tz: ZoneInfo) -> ToolResult:
-        _check_args(args, {"title", "date", "time"})
+        _check_args(args, {"title", "date", "time", "location"})
         title = _title(args)
+        location = _location(args)
         if not args.get("date"):
             raise ValueError("'date' is required")
         day = dt.date.fromisoformat(args["date"])
@@ -264,6 +286,10 @@ class ChatTools:
             starts_at = dt.datetime.combine(day, dt.time.fromisoformat(time), tzinfo=tz)
         else:
             raise ValueError("'time' must be 24-hour HH:MM")
-        event = self.events.create(Event(id=None, title=title, starts_at=starts_at, all_day=time is None))
+        event = self.events.create(
+            Event(id=None, title=title, starts_at=starts_at, all_day=time is None, location=location)
+        )
         created = {"title": event.title, "date": day.isoformat(), "time": time}
-        return ToolResult(json.dumps({"created_event": created}), {"type": "event_created", **created})
+        return ToolResult(
+            json.dumps({"created_event": {**created, "location": location}}), {"type": "event_created", **created}
+        )

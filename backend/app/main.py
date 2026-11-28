@@ -12,16 +12,22 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from app.api.controllers import chat_controller, event_controller, todo_controller
+from app.api.controllers import attachment_controller, chat_controller, event_controller, todo_controller
 from app.api.rate_limit import RateLimiter
 from app.application.errors import InvalidInputError, NotFoundError
+from app.application.services.attachment_service import AttachmentService
 from app.application.services.chat_service import ChatService
 from app.application.services.chat_tools import ChatTools
 from app.application.services.event_service import EventService
 from app.application.services.todo_service import TodoService
 from app.domain.llm import LLMClient, LLMUnavailableError
 from app.infrastructure.litellm_client import LiteLLMClient
-from app.infrastructure.postgres import Database, PostgresEventRepository, PostgresTaskRepository
+from app.infrastructure.postgres import (
+    Database,
+    PostgresAttachmentRepository,
+    PostgresEventRepository,
+    PostgresTaskRepository,
+)
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
@@ -80,6 +86,7 @@ def create_app(
     app = FastAPI(title="MyDodoList", lifespan=lifespan)
     app.state.todo_service = TodoService(PostgresTaskRepository(db))
     app.state.event_service = EventService(PostgresEventRepository(db))
+    app.state.attachment_service = AttachmentService(PostgresAttachmentRepository(db), app.state.event_service)
     app.state.chat_service = ChatService(
         llm or default_llm(), ChatTools(app.state.todo_service, app.state.event_service)
     )
@@ -99,6 +106,6 @@ def create_app(
         # Provider details are logged by the client; the browser gets a generic message.
         return JSONResponse(status_code=503, content={"detail": "The assistant is unavailable right now."})
 
-    for controller in (todo_controller, event_controller, chat_controller):
+    for controller in (todo_controller, event_controller, attachment_controller, chat_controller):
         app.include_router(controller.router)
     return app

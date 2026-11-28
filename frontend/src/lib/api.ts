@@ -3,8 +3,9 @@ import { userTimezone } from '#lib/dates.js';
 
 export type Task = { id: number; title: string; due: string | null; done: boolean };
 /** As the API sends it: `starts_at` is a UTC instant ("...Z"); all-day events are 00:00Z of their date. */
-export type CalendarEvent = { id: number; title: string; starts_at: string; all_day: boolean };
-export type EventInput = { title: string; starts_at: string; all_day: boolean };
+export type CalendarEvent = { id: number; title: string; starts_at: string; all_day: boolean; location: string | null };
+export type EventInput = { title: string; starts_at: string; all_day: boolean; location: string | null };
+export type Attachment = { id: number; filename: string; content_type: string; size: number };
 
 type Fetch = typeof fetch;
 
@@ -34,6 +35,26 @@ function resource<T extends { id: number }, Create>(name: string) {
 
 export const tasks = resource<Task, { title: string; due: string | null }>('tasks');
 export const events = resource<CalendarEvent, EventInput>('events');
+
+/** Files on an event. Same limits as the backend's AttachmentService (it has the final say). */
+export const MAX_EVENT_FILES = 5;
+export const MAX_EVENT_FILE_BYTES = 10 * 1024 * 1024;
+
+export const attachments = {
+	list: (eventId: number) => request<Attachment[]>(`events/${eventId}/attachments`),
+	// Not `request`: a file upload is multipart form data, and the browser must set its own Content-Type.
+	async upload(eventId: number, file: File): Promise<Attachment> {
+		const body = new FormData();
+		body.append('file', file);
+		const res = await fetch(`/api/events/${eventId}/attachments`, { method: 'POST', body });
+		if (!res.ok) throw new Error(`${file.name}: ${await errorMessage(res)}`);
+		return res.json();
+	},
+	/** A plain link: the backend always serves it as a download. */
+	downloadUrl: (eventId: number, attachmentId: number) => `/api/events/${eventId}/attachments/${attachmentId}`,
+	remove: (eventId: number, attachmentId: number) =>
+		request<void>(`events/${eventId}/attachments/${attachmentId}`, { method: 'DELETE' })
+};
 
 export type ChatTurn = { role: 'user' | 'assistant'; content: string };
 /** A change Dodo made while answering. `date` is YYYY-MM-DD; `time` is local HH:MM (null for tasks/all-day). */

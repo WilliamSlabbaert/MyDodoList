@@ -39,7 +39,7 @@ The layer boundaries below still hold: keeping SQL, HTTP and business rules apar
 api/controllers/<name>_controller.py   → HTTP routes (one router per resource), DTO ↔ entity mapping
 api/schemas.py                         → Pydantic DTOs + validation
 api/rate_limit.py                      → per-client rate limiting for expensive endpoints
-application/services/<name>_service.py → use cases: TodoService, EventService, ChatService
+application/services/<name>_service.py → use cases: TodoService, EventService, AttachmentService, ChatService
 application/services/crud_service.py   → CrudService[T] base the entity services extend
 application/services/chat_tools.py     → the tools the chatbot may call, mapped to services
 application/errors.py                  → NotFoundError (404), InvalidInputError (422), mapped in main.py

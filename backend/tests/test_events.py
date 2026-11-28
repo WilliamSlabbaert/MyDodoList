@@ -50,3 +50,14 @@ def test_event_counts_past_vs_upcoming_boundaries(make_client):
 
     assert (everything.total, everything.past, everything.upcoming) == (5, 2, 3)
     assert (this_week.total, this_week.past, this_week.upcoming) == (4, 2, 2)
+
+
+def test_event_location_is_optional(make_client):
+    c = make_client()
+    e = c.post("/api/events", json={"title": "Lunch", "starts_at": "2026-12-03T12:00:00Z", "location": " Café Nord "}).json()
+    assert e["location"] == "Café Nord"  # trimmed
+
+    assert c.patch(f"/api/events/{e['id']}", json={"location": None}).json()["location"] is None  # null clears it
+    assert c.post("/api/events", json={"title": "x", "starts_at": "2026-12-03T12:00:00Z"}).json()["location"] is None
+    too_long = {"title": "x", "starts_at": "2026-12-03T12:00:00Z", "location": "x" * 201}
+    assert c.post("/api/events", json=too_long).status_code == 422
