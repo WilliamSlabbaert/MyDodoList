@@ -28,12 +28,20 @@ load_dotenv(BACKEND_DIR / ".env")
 OFFLINE_REPLY = "I'm not connected to an AI provider yet. This reply comes from the backend's offline mock."
 
 
+DEFAULT_ANTHROPIC_MODEL = "anthropic/claude-opus-5-5"
+
+
 def default_llm() -> LLMClient:
-    """LLM_MODEL set (any LiteLLM model string + that provider's API key env var) = live; unset = offline mock."""
-    model = os.environ.get("LLM_MODEL")
+    """Pick the chat model from config.
+
+    - ANTHROPIC_API_KEY set, LLM_MODEL empty -> Claude Opus 5.5 with that key
+    - LLM_MODEL set -> that LiteLLM model; anthropic/* models get ANTHROPIC_API_KEY passed explicitly
+    - neither -> offline mock (no provider contacted)
+    """
+    anthropic_key = os.environ.get("ANTHROPIC_API_KEY") or None
+    model = os.environ.get("LLM_MODEL") or (DEFAULT_ANTHROPIC_MODEL if anthropic_key else None)
     if model:
-        return LiteLLMClient(model)
-    # ponytail: no provider wired yet; LiteLLM's mock_response answers locally. Set LLM_MODEL to go live.
+        return LiteLLMClient(model, api_key=anthropic_key if model.startswith("anthropic/") else None)
     return LiteLLMClient("openai/dodo-offline-mock", mock_response=OFFLINE_REPLY)
 
 

@@ -61,7 +61,9 @@ class FakeLLM:
 
 
 def test_chat_offline_mock(make_client, monkeypatch):
+    # Clear both so the test never calls a real (paid) provider, even with a key in backend/.env.
     monkeypatch.delenv("LLM_MODEL", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     c = make_client()  # default wiring: real LiteLLMClient in offline mock mode, no provider contacted
     r = c.post("/api/chat", json={"messages": [{"role": "user", "content": "hi"}]})
     assert r.status_code == 200
@@ -85,3 +87,22 @@ def test_chat_errors_and_validation(make_client):
     assert c.post("/api/chat", json={"messages": []}).status_code == 422
     assert c.post("/api/chat", json={"messages": [{"role": "system", "content": "x"}]}).status_code == 422
     assert c.post("/api/chat", json={"messages": [{"role": "user", "content": "   "}]}).status_code == 422
+
+
+def test_llm_selection_from_env(monkeypatch):
+    """Which model/key LiteLLM gets, decided purely from config (no network call)."""
+    from app.main import default_llm
+
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert default_llm().mock_response is not None  # nothing configured -> offline mock
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    llm = default_llm()
+    assert (llm.model, llm.api_key, llm.mock_response) == ("anthropic/claude-opus-5-5", "sk-ant-test", None)
+
+    monkeypatch.setenv("LLM_MODEL", "anthropic/claude-sonnet-5-5")
+    assert (default_llm().model, default_llm().api_key) == ("anthropic/claude-sonnet-5-5", "sk-ant-test")
+
+    monkeypatch.setenv("LLM_MODEL", "openai/gpt-4o-mini")
+    assert default_llm().api_key is None  # Anthropic key is never sent to another provider

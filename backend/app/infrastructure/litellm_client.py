@@ -19,8 +19,11 @@ class LiteLLMClient:
     With `mock_response` set, LiteLLM answers locally and never contacts a provider.
     """
 
-    def __init__(self, model: str, mock_response: str | None = None, timeout: float = 30.0):
+    def __init__(
+        self, model: str, api_key: str | None = None, mock_response: str | None = None, timeout: float = 60.0
+    ):
         self.model = model
+        self.api_key = api_key
         self.mock_response = mock_response
         self.timeout = timeout
 
@@ -29,6 +32,7 @@ class LiteLLMClient:
             response = litellm.completion(
                 model=self.model,
                 messages=[asdict(m) for m in messages],
+                api_key=self.api_key,  # explicit key from config; None = LiteLLM's own env lookup
                 mock_response=self.mock_response,
                 timeout=self.timeout,
             )

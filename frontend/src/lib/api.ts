@@ -27,6 +27,11 @@ function resource<T extends { id: number }, Create>(name: string) {
 export const tasks = resource<Task, { title: string; due: string | null }>('tasks');
 export const events = resource<CalendarEvent, { title: string; date: string; time: string | null }>('events');
 
+export type ChatTurn = { role: 'user' | 'assistant'; content: string };
+
+export const chat = (messages: ChatTurn[]) =>
+	request<{ reply: string }>('chat', { method: 'POST', body: JSON.stringify({ messages }) });
+
 /** Run a mutation, then reload page data. Returns an error message ('' on success). */
 export async function act(p: Promise<unknown>): Promise<string> {
 	try {

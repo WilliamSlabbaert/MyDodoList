@@ -3,23 +3,35 @@
 	import { fly } from 'svelte/transition';
 	import logo from '#lib/assets/dodo-logo.png';
 	import Icon from '#lib/Icon.svelte';
+	import { chat, type ChatTurn } from '#lib/api.js';
 
-	type Message = { id: number; from: 'user' | 'bot'; text: string };
+	// `local`: greeting and error notes shown in the UI but never sent to the model.
+	type Message = { id: number; from: 'user' | 'bot'; text: string; local?: boolean };
 
 	let open = $state(false);
 	let draft = $state('');
 	let typing = $state(false);
 	let messages = $state<Message[]>([
-		{ id: 0, from: 'bot', text: "Hi! I'm Dodo, your assistant. Ask me about your tasks and events." }
+		{ id: 0, from: 'bot', text: "Hi! I'm Dodo, your assistant. Ask me about your tasks and events.", local: true }
 	]);
 	let nextId = 1;
 	let scroller: HTMLDivElement | undefined = $state();
 	let input: HTMLInputElement | undefined = $state();
 
-	// ponytail: canned placeholder; swap this one function for the real API call when the backend has one
-	async function reply(_text: string): Promise<string> {
-		await new Promise((r) => setTimeout(r, 700));
-		return "I'm not connected yet — AI support is coming soon.";
+	// Sends the conversation so far (minus local-only notes) to POST /api/chat; the backend calls the model via LiteLLM.
+	// ponytail: whole history each time, capped at the API's 50-message limit; summarise older turns if chats get long
+	async function reply(): Promise<Message> {
+		let history: ChatTurn[] = messages
+			.filter((m) => !m.local)
+			.map((m): ChatTurn => ({ role: m.from === 'user' ? 'user' : 'assistant', content: m.text }))
+			.slice(-50);
+		if (history[0]?.role === 'assistant') history = history.slice(1); // conversations must start with the user
+		try {
+			const { reply } = await chat(history);
+			return { id: nextId++, from: 'bot', text: reply };
+		} catch (e) {
+			return { id: nextId++, from: 'bot', text: e instanceof Error ? e.message : String(e), local: true };
+		}
 	}
 
 	async function scrollDown() {
@@ -35,9 +47,9 @@
 		draft = '';
 		typing = true;
 		scrollDown();
-		const answer = await reply(text);
+		const answer = await reply();
 		typing = false;
-		messages.push({ id: nextId++, from: 'bot', text: answer });
+		messages.push(answer);
 		scrollDown();
 	}
 
