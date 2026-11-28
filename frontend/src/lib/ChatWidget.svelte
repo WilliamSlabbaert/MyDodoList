@@ -26,6 +26,15 @@
 	let scroller: HTMLDivElement | undefined = $state();
 	let input: HTMLInputElement | undefined = $state();
 
+	// Shown in a fresh chat (only the greeting so far); clicking one sends it as your message.
+	const SUGGESTIONS = [
+		'What do I have today?',
+		"What's on my calendar this week?",
+		'How many tasks are still open?',
+		'Add a task to buy groceries tomorrow'
+	];
+	const isFresh = $derived(messages.length === 1);
+
 	const actionLabel = (a: ChatAction) =>
 		`Added ${a.type === 'task_created' ? 'task' : 'event'} “${a.title}”` +
 		(a.date ? ` · ${a.type === 'task_created' ? 'due ' : ''}${dmy(a.date)}` : '') +
@@ -53,8 +62,17 @@
 		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
 	}
 
-	async function send(e: SubmitEvent) {
+	function send(e: SubmitEvent) {
 		e.preventDefault();
+		sendDraft();
+	}
+
+	function sendSuggestion(text: string) {
+		draft = text;
+		sendDraft();
+	}
+
+	async function sendDraft() {
 		const text = draft.trim();
 		const files = pending;
 		if ((!text && !files.length) || typing) return;
@@ -173,6 +191,15 @@
 						</div>
 					{/if}
 				{/each}
+				{#if isFresh}
+					<div class="flex flex-col items-start gap-1.5">
+						<p class="sys-muted text-xs">Try asking:</p>
+						{#each SUGGESTIONS as s (s)}
+							<button type="button" class="sys-btn sys-btn--sm h-auto text-left font-normal normal-case"
+								onclick={() => sendSuggestion(s)}>{s}</button>
+						{/each}
+					</div>
+				{/if}
 				{#if typing}
 					<div class="sys-chat-bubble sys-chat-bubble--bot">
 						<span class="loading loading-dots loading-sm" aria-label="Dodo is typing"></span>
