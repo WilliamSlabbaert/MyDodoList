@@ -1,14 +1,44 @@
-"""Domain layer: chat entity + the LLM port. No framework or provider imports."""
-from dataclasses import dataclass
-from typing import Literal, Protocol
+"""Domain layer: chat entities + the LLM port (with tool calling). No framework or provider imports."""
+from dataclasses import dataclass, field
+from typing import Any, Literal, Protocol
 
-Role = Literal["system", "user", "assistant"]
+Role = Literal["system", "user", "assistant", "tool"]
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    """A tool the model may call: name, when to use it, and its arguments as JSON Schema."""
+
+    name: str
+    description: str
+    parameters: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    """The model asking to run a tool. `arguments` is None when the model sent unparseable JSON."""
+
+    id: str
+    name: str
+    arguments: dict[str, Any] | None
 
 
 @dataclass(frozen=True)
 class ChatMessage:
     role: Role
     content: str
+    tool_calls: tuple[ToolCall, ...] = ()  # assistant turns that requested tools
+    tool_call_id: str | None = None  # tool turns: which call this result answers
+    # The provider's original assistant message, sent back unchanged (it can hold data such as
+    # thinking blocks that the provider requires during tool use). Opaque to everything but the adapter.
+    raw: Any = field(default=None, compare=False, repr=False)
+
+
+@dataclass(frozen=True)
+class LLMReply:
+    text: str
+    tool_calls: tuple[ToolCall, ...] = ()
+    raw: Any = field(default=None, compare=False, repr=False)
 
 
 class LLMUnavailableError(Exception):
@@ -16,4 +46,4 @@ class LLMUnavailableError(Exception):
 
 
 class LLMClient(Protocol):
-    def complete(self, messages: list[ChatMessage]) -> str: ...
+    def complete(self, messages: list[ChatMessage], tools: list[ToolSpec] | None = None) -> LLMReply: ...

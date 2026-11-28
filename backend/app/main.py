@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from app.api.controllers import chat_controller, event_controller, todo_controller
 from app.application.errors import NotFoundError
 from app.application.services.chat_service import ChatService
+from app.application.services.chat_tools import ChatTools
 from app.application.services.event_service import EventService
 from app.application.services.todo_service import TodoService
 from app.domain.llm import LLMClient, LLMUnavailableError
@@ -59,7 +60,9 @@ def create_app(db_url: str | None = None, db_schema: str = "public", llm: LLMCli
     app = FastAPI(title="MyDodoList", lifespan=lifespan)
     app.state.todo_service = TodoService(PostgresTaskRepository(db))
     app.state.event_service = EventService(PostgresEventRepository(db))
-    app.state.chat_service = ChatService(llm or default_llm(), app.state.todo_service, app.state.event_service)
+    app.state.chat_service = ChatService(
+        llm or default_llm(), ChatTools(app.state.todo_service, app.state.event_service)
+    )
 
     @app.exception_handler(NotFoundError)
     def not_found(_: Request, exc: NotFoundError):
