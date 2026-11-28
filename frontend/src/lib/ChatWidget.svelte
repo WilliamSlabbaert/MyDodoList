@@ -2,6 +2,7 @@
 	import { tick } from 'svelte';
 	import { fly } from 'svelte/transition';
 	import logo from '#lib/assets/dodo-logo.png';
+	import Icon from '#lib/Icon.svelte';
 
 	type Message = { id: number; from: 'user' | 'bot'; text: string };
 
@@ -40,7 +41,7 @@
 		scrollDown();
 	}
 
-		async function toggle() {
+	async function toggle() {
 		open = !open;
 		if (open) {
 			await tick();
@@ -51,11 +52,6 @@
 </script>
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && open && (open = false)} />
-
-{#snippet icon(d: string, cls = 'size-5')}
-	<svg class={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-		stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path {d} /></svg>
-{/snippet}
 
 <div class="fixed right-4 bottom-4 z-30 flex flex-col items-end gap-3">
 	{#if open}
@@ -68,7 +64,7 @@
 					<p class="sys-muted text-xs">Assistant · preview</p>
 				</div>
 				<button class="sys-btn sys-btn--ghost sys-btn--sm sys-btn--square" aria-label="Close chat" onclick={toggle}>
-					{@render icon('M18 6L6 18M6 6l12 12', 'size-4')}
+					<Icon name="close" class="size-4" />
 				</button>
 			</header>
 
@@ -95,7 +91,7 @@
 					aria-label="Message" maxlength="2000" autocomplete="off" />
 				<button class="sys-btn sys-btn--primary sys-btn--square min-h-9 min-w-9" aria-label="Send"
 					disabled={!draft.trim() || typing}>
-					{@render icon('M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z', 'size-4')}
+					<Icon name="send" class="size-4" />
 				</button>
 			</form>
 		</section>
@@ -104,11 +100,7 @@
 	<div class="sys-glow-wrap">
 		<button class="sys-btn sys-btn--primary sys-btn--square size-14" onclick={toggle}
 			aria-label={open ? 'Close chat' : 'Open chat'} aria-expanded={open} aria-controls="chat-panel">
-			{#if open}
-				{@render icon('M6 9l6 6 6-6', 'size-6')}
-			{:else}
-				{@render icon('M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z', 'size-6')}
-			{/if}
+			<Icon name={open ? 'chevron-down' : 'chat'} class="size-6" />
 		</button>
 	</div>
 </div>

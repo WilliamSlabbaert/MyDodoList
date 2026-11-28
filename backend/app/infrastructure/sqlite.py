@@ -2,6 +2,7 @@
 import datetime as dt
 import sqlite3
 import threading
+from dataclasses import replace
 
 from app.domain.models import Event, Task
 
@@ -67,8 +68,7 @@ class SqliteTaskRepository:
         cur = self.db.execute(
             "INSERT INTO tasks (title, due, done) VALUES (?, ?, ?)", (task.title, _iso(task.due), task.done)
         )
-        task.id = cur.lastrowid
-        return task
+        return replace(task, id=cur.lastrowid)
 
     def update(self, task: Task) -> Task:
         self.db.execute(
@@ -105,8 +105,7 @@ class SqliteEventRepository:
         cur = self.db.execute(
             "INSERT INTO events (title, date, time) VALUES (?, ?, ?)", (event.title, _iso(event.date), _iso(event.time))
         )
-        event.id = cur.lastrowid
-        return event
+        return replace(event, id=cur.lastrowid)
 
     def update(self, event: Event) -> Event:
         self.db.execute(

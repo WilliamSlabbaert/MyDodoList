@@ -30,7 +30,6 @@ class CrudService(Generic[T]):
         return self.repo.add(entity)
 
     def update(self, id: int, changes: dict[str, Any]) -> T:
-        changes.pop("id", None)
         return self.repo.update(replace(self.get(id), **changes))
 
     def delete(self, id: int) -> None:

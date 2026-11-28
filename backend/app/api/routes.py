@@ -1,7 +1,7 @@
 """API layer: HTTP routes. Maps DTOs <-> domain entities and delegates to services."""
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Request
 
 from app.api.schemas import EventCreate, EventOut, EventUpdate, TaskCreate, TaskOut, TaskUpdate
 from app.application.services import CrudService
@@ -44,9 +44,8 @@ def update_task(id: int, body: TaskUpdate, svc: TaskSvc):
 
 
 @tasks.delete("/{id}", status_code=204)
-def delete_task(id: int, svc: TaskSvc):
+def delete_task(id: int, svc: TaskSvc) -> None:
     svc.delete(id)
-    return Response(status_code=204)
 
 
 @events.get("", response_model=list[EventOut])
@@ -70,6 +69,5 @@ def update_event(id: int, body: EventUpdate, svc: EventSvc):
 
 
 @events.delete("/{id}", status_code=204)
-def delete_event(id: int, svc: EventSvc):
+def delete_event(id: int, svc: EventSvc) -> None:
     svc.delete(id)
-    return Response(status_code=204)

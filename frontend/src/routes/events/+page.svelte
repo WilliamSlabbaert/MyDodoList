@@ -2,6 +2,7 @@
 	import { page } from '$app/state';
 	import { act, events, type CalendarEvent } from '#lib/api.js';
 	import Calendar from '#lib/Calendar.svelte';
+	import Icon from '#lib/Icon.svelte';
 	import { addDays, DATE_RE, fmt, parseYmd, startOfWeek, ymd } from '#lib/dates.js';
 	import type { PageProps } from './$types';
 
@@ -68,11 +69,6 @@
 	}
 </script>
 
-{#snippet chevron(d: string)}
-	<svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-		stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path {d} /></svg>
-{/snippet}
-
 <div class="mx-auto max-w-5xl space-y-6 p-4 lg:p-8">
 	<header>
 		<h1 class="sys-page-title">Events</h1>
@@ -109,11 +105,11 @@
 			<h2 class="order-last w-full text-lg sm:order-none sm:w-auto sm:flex-1 sm:text-center">{calTitle}</h2>
 			<div class="ml-auto flex gap-1 sm:ml-0">
 				<a class="sys-btn sys-btn--sm sys-btn--square" href={href(view, step(-1))} aria-label="Previous">
-					{@render chevron('m15 18-6-6 6-6')}
+					<Icon name="chevron-left" class="size-4" />
 				</a>
 				<a class="sys-btn sys-btn--sm" href={href(view)}>Today</a>
 				<a class="sys-btn sys-btn--sm sys-btn--square" href={href(view, step(1))} aria-label="Next">
-					{@render chevron('m9 18 6-6-6-6')}
+					<Icon name="chevron-right" class="size-4" />
 				</a>
 			</div>
 		{/if}
@@ -139,8 +135,7 @@
 									aria-label="Title" onchange={(e) => editRequired(ev, 'title', e.currentTarget)} />
 								<button class="sys-btn sys-btn--ghost sys-btn--danger sys-btn--sm sys-btn--square"
 									aria-label="Delete {ev.title}" title="Delete" onclick={() => remove(ev)}>
-									<svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-										stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14" /></svg>
+									<Icon name="trash" class="size-4" />
 								</button>
 							</li>
 						{/each}

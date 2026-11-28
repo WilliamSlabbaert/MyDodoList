@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { act, tasks, type Task } from '#lib/api.js';
 	import { ymd } from '#lib/dates.js';
+	import Icon from '#lib/Icon.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -42,10 +43,7 @@
 			value={t.due ?? ''} aria-label="Due date" onchange={(e) => patch(t, { due: e.currentTarget.value || null })} />
 		<button class="sys-btn sys-btn--ghost sys-btn--danger sys-btn--sm sys-btn--square"
 			aria-label="Delete “{t.title}”" onclick={async () => (error = await act(tasks.remove(t.id)))}>
-			<svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-				stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-				<path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-			</svg>
+			<Icon name="trash" class="size-4" />
 		</button>
 	</li>
 {/snippet}
