@@ -16,7 +16,7 @@ class TodoService(CrudService[Task]):
     entity_name = "Task"
     repo: TaskRepository
 
-    def __init__(self, repo: TaskRepository):
+    def __init__(self, repo: TaskRepository) -> None:
         super().__init__(repo)
 
     def list_due_between(self, start: dt.date, end: dt.date, status: TaskStatus, limit: int) -> list[Task]:

@@ -20,6 +20,8 @@ from app.domain.llm import ToolCall, ToolSpec
 from app.domain.models import Event, Task
 
 WRITE_TOOLS = frozenset({"create_task", "create_event"})
+MAX_RESULTS = 50  # rows per tool call
+MAX_RANGE_DAYS = 31  # longest date range a single call may cover
 MAX_TITLE = 500  # same limit as the API's Title type
 _HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
@@ -29,8 +31,6 @@ class ToolResult:
     content: str  # JSON text for the model
     action: dict[str, Any] | None = None  # set when the tool changed data, reported to the UI
 
-MAX_RESULTS = 50  # rows per tool call
-MAX_RANGE_DAYS = 31  # longest date range a single call may cover
 
 _RANGE = {
     "from": {"type": "string", "description": "First day, YYYY-MM-DD (inclusive)."},
@@ -137,42 +137,46 @@ def _title(args: dict[str, Any]) -> str:
     return title.strip()
 
 
-def _range(args: dict[str, Any], allowed: set[str]) -> tuple[dt.date, dt.date]:
-    unknown = set(args) - allowed
-    if unknown:
-        raise ValueError(f"unknown argument(s): {', '.join(sorted(unknown))}")
-    if not args.get("from") or not args.get("to"):
-        raise ValueError("'from' and 'to' are both required")
+def _parse_dates(args: dict[str, Any]) -> tuple[dt.date, dt.date]:
     start, end = dt.date.fromisoformat(args["from"]), dt.date.fromisoformat(args["to"])
     if start > end:
         raise ValueError("'from' must not be after 'to'")
+    return start, end
+
+
+def _required_range(args: dict[str, Any], allowed: set[str]) -> tuple[dt.date, dt.date]:
+    """The 'from'/'to' range a list tool must be given, at most MAX_RANGE_DAYS long."""
+    _check_args(args, allowed)
+    if not args.get("from") or not args.get("to"):
+        raise ValueError("'from' and 'to' are both required")
+    start, end = _parse_dates(args)
     if (end - start).days + 1 > MAX_RANGE_DAYS:
         raise ValueError(f"the range can cover at most {MAX_RANGE_DAYS} days; split it into smaller ranges")
     return start, end
 
 
 def _optional_range(args: dict[str, Any]) -> tuple[dt.date | None, dt.date | None]:
-    unknown = set(args) - {"from", "to"}
-    if unknown:
-        raise ValueError(f"unknown argument(s): {', '.join(sorted(unknown))}")
+    """The optional 'from'/'to' range of a count tool: both dates, or (None, None) for everything."""
+    _check_args(args, {"from", "to"})
     if bool(args.get("from")) != bool(args.get("to")):
         raise ValueError("give both 'from' and 'to', or neither")
     if not args.get("from"):
         return None, None
-    start, end = dt.date.fromisoformat(args["from"]), dt.date.fromisoformat(args["to"])
-    if start > end:
-        raise ValueError("'from' must not be after 'to'")
-    return start, end
+    return _parse_dates(args)
 
 
 def _scope(start: dt.date | None, end: dt.date | None) -> dict[str, str] | str:
     return {"from": start.isoformat(), "to": end.isoformat()} if start and end else "all"
 
 
+def _error(message: str) -> ToolResult:
+    return ToolResult(json.dumps({"error": message}))
+
+
 class ChatTools:
     specs = SPECS
 
-    def __init__(self, todos: TodoService, events: EventService):
+    def __init__(self, todos: TodoService, events: EventService) -> None:
         self.todos = todos
         self.events = events
 
@@ -189,32 +193,32 @@ class ChatTools:
         }
         handler = handlers.get(call.name)
         if handler is None:
-            return ToolResult(json.dumps({"error": f"unknown tool {call.name!r}"}))
+            return _error(f"unknown tool {call.name!r}")
         if call.arguments is None:
-            return ToolResult(json.dumps({"error": "arguments were not valid JSON"}))
+            return _error("arguments were not valid JSON")
         try:
-            out = handler(call.arguments, tz)
+            return handler(call.arguments, tz)
         except (ValueError, TypeError, InvalidInputError) as exc:
-            return ToolResult(json.dumps({"error": f"invalid arguments: {exc}"}))
-        payload, action = out if isinstance(out, tuple) else (out, None)
-        return ToolResult(json.dumps(payload), action)
+            return _error(f"invalid arguments: {exc}")
 
-    def _list_tasks(self, args: dict[str, Any], _tz: ZoneInfo) -> dict[str, Any]:
-        start, end = _range(args, {"from", "to", "status"})
+    # --- read tools: bounded by a date range and a row cap, or numbers only ---
+
+    def _list_tasks(self, args: dict[str, Any], _tz: ZoneInfo) -> ToolResult:
+        start, end = _required_range(args, {"from", "to", "status"})
         status = args.get("status", "open")
         if status not in ("open", "done", "all"):
             raise ValueError("status must be open, done or all")
         tasks = self.todos.list_due_between(start, end, status, limit=MAX_RESULTS + 1)  # +1 reveals truncation
-        return {
+        payload = {
             "tasks": [{"title": t.title, "due": t.due.isoformat(), "done": t.done} for t in tasks[:MAX_RESULTS]],
             "truncated": len(tasks) > MAX_RESULTS,
         }
+        return ToolResult(json.dumps(payload))
 
-    def _list_events(self, args: dict[str, Any], tz: ZoneInfo) -> dict[str, Any]:
-        start, end = _range(args, {"from", "to"})
-        events = self.events.list_between(start, end, tz, limit=MAX_RESULTS + 1)
-        return {
-            # Dates/times in the user's timezone; all-day events have no time.
+    def _list_events(self, args: dict[str, Any], tz: ZoneInfo) -> ToolResult:
+        start, end = _required_range(args, {"from", "to"})
+        events = self.events.list_between(start, end, tz, limit=MAX_RESULTS + 1)  # +1 reveals truncation
+        payload = {
             "events": [
                 {
                     "title": e.title,
@@ -225,37 +229,41 @@ class ChatTools:
             ],
             "truncated": len(events) > MAX_RESULTS,
         }
+        return ToolResult(json.dumps(payload))
 
-    def _count_tasks(self, args: dict[str, Any], _tz: ZoneInfo) -> dict[str, Any]:
+    def _count_tasks(self, args: dict[str, Any], _tz: ZoneInfo) -> ToolResult:
         start, end = _optional_range(args)
-        return {"scope": _scope(start, end), **asdict(self.todos.counts(start, end))}
+        counts = asdict(self.todos.counts(start, end))
+        return ToolResult(json.dumps({"scope": _scope(start, end), **counts}))
 
-    def _count_events(self, args: dict[str, Any], tz: ZoneInfo) -> dict[str, Any]:
+    def _count_events(self, args: dict[str, Any], tz: ZoneInfo) -> ToolResult:
         start, end = _optional_range(args)
-        return {"scope": _scope(start, end), **asdict(self.events.counts(tz, start, end))}
+        counts = asdict(self.events.counts(tz, start, end))
+        return ToolResult(json.dumps({"scope": _scope(start, end), **counts}))
 
     # --- write tools: create only, through the services (same validation as the API) ---
 
-    def _create_task(self, args: dict[str, Any], _tz: ZoneInfo) -> tuple[dict[str, Any], dict[str, Any]]:
+    def _create_task(self, args: dict[str, Any], _tz: ZoneInfo) -> ToolResult:
         _check_args(args, {"title", "due"})
         due = dt.date.fromisoformat(args["due"]) if args.get("due") else None
         task = self.todos.create(Task(id=None, title=_title(args), due=due))
         created = {"title": task.title, "due": due.isoformat() if due else None}
-        return {"created_task": created}, {"type": "task_created", "title": task.title, "date": created["due"], "time": None}
+        action = {"type": "task_created", "title": task.title, "date": created["due"], "time": None}
+        return ToolResult(json.dumps({"created_task": created}), action)
 
-    def _create_event(self, args: dict[str, Any], tz: ZoneInfo) -> tuple[dict[str, Any], dict[str, Any]]:
+    def _create_event(self, args: dict[str, Any], tz: ZoneInfo) -> ToolResult:
         _check_args(args, {"title", "date", "time"})
         title = _title(args)
         if not args.get("date"):
             raise ValueError("'date' is required")
         day = dt.date.fromisoformat(args["date"])
         time = args.get("time") or None
-        if time is not None and not _HHMM.match(time):
-            raise ValueError("'time' must be 24-hour HH:MM")
-        if time:  # the user's local wall-clock time; the service stores it as UTC
-            starts_at = dt.datetime.combine(day, dt.time.fromisoformat(time), tzinfo=tz)
-        else:  # all-day events are stored at 00:00 UTC of their date
+        if time is None:  # all-day events are stored at 00:00 UTC of their date
             starts_at = dt.datetime.combine(day, dt.time(0), tzinfo=dt.UTC)
+        elif _HHMM.match(time):  # the user's local wall-clock time; the service stores it as UTC
+            starts_at = dt.datetime.combine(day, dt.time.fromisoformat(time), tzinfo=tz)
+        else:
+            raise ValueError("'time' must be 24-hour HH:MM")
         event = self.events.create(Event(id=None, title=title, starts_at=starts_at, all_day=time is None))
         created = {"title": event.title, "date": day.isoformat(), "time": time}
-        return {"created_event": created}, {"type": "event_created", **created}
+        return ToolResult(json.dumps({"created_event": created}), {"type": "event_created", **created})

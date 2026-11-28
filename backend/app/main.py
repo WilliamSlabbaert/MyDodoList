@@ -4,6 +4,7 @@ Run from backend/:  uvicorn app.main:create_app --factory --reload
 (factory mode: importing this module doesn't open a database connection)
 """
 import os
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -56,6 +57,7 @@ def _positive_int(name: str, default: int) -> int:
 
 
 def database_url() -> str:
+    """DODO_DB from the environment; fails at startup with a hint when it is missing."""
     url = os.environ.get("DODO_DB")
     if not url:
         raise RuntimeError("DODO_DB is not set: put your Postgres connection string in backend/.env (see .env.example)")
@@ -71,7 +73,7 @@ def create_app(
     db = Database(db_url or database_url(), schema=db_schema)
 
     @asynccontextmanager
-    async def lifespan(_: FastAPI):
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         yield
         db.close()
 
@@ -85,15 +87,15 @@ def create_app(
     app.state.chat_limiter = RateLimiter(chat_rate_limit or _positive_int("CHAT_RATE_LIMIT", 20))
 
     @app.exception_handler(NotFoundError)
-    def not_found(_: Request, exc: NotFoundError):
+    def not_found(_: Request, exc: NotFoundError) -> JSONResponse:
         return JSONResponse(status_code=404, content={"detail": str(exc)})
 
     @app.exception_handler(InvalidInputError)
-    def invalid_input(_: Request, exc: InvalidInputError):
+    def invalid_input(_: Request, exc: InvalidInputError) -> JSONResponse:
         return JSONResponse(status_code=422, content={"detail": str(exc)})
 
     @app.exception_handler(LLMUnavailableError)
-    def llm_unavailable(_: Request, _exc: LLMUnavailableError):
+    def llm_unavailable(_: Request, _exc: LLMUnavailableError) -> JSONResponse:
         # Provider details are logged by the client; the browser gets a generic message.
         return JSONResponse(status_code=503, content={"detail": "The assistant is unavailable right now."})
 

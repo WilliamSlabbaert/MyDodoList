@@ -5,10 +5,10 @@
 		events: LocalEvent[]; // already in the viewer's local date/time, sorted by date then time
 		mode: 'day' | 'week' | 'month';
 		cursor: Date;
-		onpick: (date: string) => void;
-		ondelete: (ev: LocalEvent) => void;
+		onpick: (date: string) => void; // day number clicked
+		onselect: (ev: LocalEvent) => void; // event chip clicked
 	};
-	let { events, mode, cursor, onpick, ondelete }: Props = $props();
+	let { events, mode, cursor, onpick, onselect }: Props = $props();
 
 	const today = ymd(new Date());
 	const start = $derived(
@@ -48,9 +48,9 @@
 					aria-label="Add event on {dmy(key)}" onclick={() => onpick(key)}>{d.getDate()}</button>
 				<div class="flex min-w-0 flex-col gap-0.5 {mode === 'month' ? 'max-sm:flex-row max-sm:flex-wrap max-sm:justify-center max-sm:gap-1' : ''}">
 					{#each items as ev (ev.id)}
-						<button class="sys-cal-event text-left transition-colors hover:border-error hover:text-error {dot}"
-							class:py-1={mode === 'day'} class:text-sm={mode === 'day'}
-							title="{label(ev)} — click to delete" aria-label="{label(ev)} — delete" onclick={() => ondelete(ev)}>
+						<button class="sys-cal-event cursor-pointer text-left transition-colors hover:border-primary hover:text-primary {dot}"
+							class:py-1={mode === 'day'} class:text-sm={mode === 'day'} aria-haspopup="dialog"
+							title="{label(ev)} — show details" aria-label="{label(ev)} — show details" onclick={() => onselect(ev)}>
 							<span class={mode === 'month' ? 'max-sm:sr-only' : ''}>
 								{#if ev.time}<span class="sys-mono">{ev.time}</span>{:else if mode === 'day'}<span class="sys-muted">All day</span>{/if}
 								{ev.title}

@@ -25,7 +25,7 @@ class Database:
     doesn't keep session settings between transactions.
     """
 
-    def __init__(self, url: str, schema: str = "public"):
+    def __init__(self, url: str, schema: str = "public") -> None:
         if not _IDENTIFIER.match(schema):
             raise ValueError(f"invalid schema name: {schema!r}")
         self.schema = schema
@@ -56,7 +56,9 @@ class Database:
             conn.execute(f"CREATE INDEX IF NOT EXISTS events_starts_at_idx ON {events} (starts_at)")
 
     def table(self, name: str) -> str:
-        return f'"{self.schema}"."{name}"'  # schema validated above; names are internal constants
+        """Schema-qualified, quoted table name for SQL. Safe to interpolate: the schema is validated in
+        __init__ and table names are internal constants, never user input."""
+        return f'"{self.schema}"."{name}"'
 
     def query(self, sql: str, params: tuple = ()) -> list[dict[str, Any]]:
         """SELECT, or a write with RETURNING. The pool commits when the block exits cleanly."""
@@ -73,16 +75,18 @@ class Database:
 
 
 class PostgresTaskRepository:
-    def __init__(self, db: Database):
+    """TaskRepository on Postgres (contracts documented on the port in domain/repositories.py)."""
+
+    def __init__(self, db: Database) -> None:
         self.db = db
-        self.t = db.table("tasks")
+        self.table = db.table("tasks")
 
     def list(self) -> list[Task]:
-        rows = self.db.query(f"SELECT id, title, due, done FROM {self.t} ORDER BY done, due NULLS LAST, id")
+        rows = self.db.query(f"SELECT id, title, due, done FROM {self.table} ORDER BY done, due NULLS LAST, id")
         return [Task(**r) for r in rows]
 
     def get(self, id: int) -> Task | None:
-        rows = self.db.query(f"SELECT id, title, due, done FROM {self.t} WHERE id = %s", (id,))
+        rows = self.db.query(f"SELECT id, title, due, done FROM {self.table} WHERE id = %s", (id,))
         return Task(**rows[0]) if rows else None
 
     def list_due_between(self, start: dt.date, end: dt.date, done: bool | None, limit: int) -> list[Task]:
@@ -91,87 +95,92 @@ class PostgresTaskRepository:
             where += " AND done = %s"
             params.append(done)
         rows = self.db.query(
-            f"SELECT id, title, due, done FROM {self.t} WHERE {where} ORDER BY due, id LIMIT %s", (*params, limit)
+            f"SELECT id, title, due, done FROM {self.table} WHERE {where} ORDER BY due, id LIMIT %s", (*params, limit)
         )
         return [Task(**r) for r in rows]
 
     def counts(self, due_between: tuple[dt.date, dt.date] | None) -> TaskCounts:
         where, params = ("WHERE due BETWEEN %s AND %s", due_between) if due_between else ("", ())
         row = self.db.query(
-            f"SELECT count(*) AS total, count(*) FILTER (WHERE done) AS completed FROM {self.t} {where}", params
+            f"SELECT count(*) AS total, count(*) FILTER (WHERE done) AS completed FROM {self.table} {where}", params
         )[0]
         return TaskCounts(total=row["total"], completed=row["completed"], open=row["total"] - row["completed"])
 
     def add(self, task: Task) -> Task:
         row = self.db.query(
-            f"INSERT INTO {self.t} (title, due, done) VALUES (%s, %s, %s) RETURNING id",
+            f"INSERT INTO {self.table} (title, due, done) VALUES (%s, %s, %s) RETURNING id",
             (task.title, task.due, task.done),
         )[0]
         return replace(task, id=row["id"])
 
     def update(self, task: Task) -> Task:
         self.db.execute(
-            f"UPDATE {self.t} SET title = %s, due = %s, done = %s WHERE id = %s",
+            f"UPDATE {self.table} SET title = %s, due = %s, done = %s WHERE id = %s",
             (task.title, task.due, task.done, task.id),
         )
         return task
 
     def delete(self, id: int) -> bool:
-        return self.db.execute(f"DELETE FROM {self.t} WHERE id = %s", (id,)) > 0
+        return self.db.execute(f"DELETE FROM {self.table} WHERE id = %s", (id,)) > 0
 
 
 # Timed events by their instant, all-day events by their 00:00Z date; params: timed start/end, all-day start/end.
 _IN_WINDOWS = "((NOT all_day AND starts_at >= %s AND starts_at < %s) OR (all_day AND starts_at >= %s AND starts_at < %s))"
 
 
-def _event(row: dict[str, Any]) -> Event:
+def _event_from_row(row: dict[str, Any]) -> Event:
     # psycopg returns timestamptz in the session's timezone; the domain always works in UTC.
     return Event(id=row["id"], title=row["title"], starts_at=row["starts_at"].astimezone(dt.UTC), all_day=row["all_day"])
 
 
 class PostgresEventRepository:
-    def __init__(self, db: Database):
+    """EventRepository on Postgres (contracts documented on the port in domain/repositories.py)."""
+
+    def __init__(self, db: Database) -> None:
         self.db = db
-        self.t = db.table("events")
+        self.table = db.table("events")
 
     def list(self) -> list[Event]:
-        rows = self.db.query(f"SELECT id, title, starts_at, all_day FROM {self.t} ORDER BY starts_at, id")
-        return [_event(r) for r in rows]
+        rows = self.db.query(f"SELECT id, title, starts_at, all_day FROM {self.table} ORDER BY starts_at, id")
+        return [_event_from_row(r) for r in rows]
 
     def get(self, id: int) -> Event | None:
-        rows = self.db.query(f"SELECT id, title, starts_at, all_day FROM {self.t} WHERE id = %s", (id,))
-        return _event(rows[0]) if rows else None
+        rows = self.db.query(f"SELECT id, title, starts_at, all_day FROM {self.table} WHERE id = %s", (id,))
+        return _event_from_row(rows[0]) if rows else None
 
     def list_starting_between(self, timed: Window, all_day: Window, limit: int) -> list[Event]:
         rows = self.db.query(
-            f"SELECT id, title, starts_at, all_day FROM {self.t} WHERE {_IN_WINDOWS} ORDER BY starts_at, id LIMIT %s",
+            f"SELECT id, title, starts_at, all_day FROM {self.table} WHERE {_IN_WINDOWS} ORDER BY starts_at, id LIMIT %s",
             (*timed, *all_day, limit),
         )
-        return [_event(r) for r in rows]
+        return [_event_from_row(r) for r in rows]
 
     def counts(self, windows: tuple[Window, Window] | None, now: dt.datetime, today_all_day: dt.datetime) -> EventCounts:
-        where, params = (f"WHERE {_IN_WINDOWS}", (*windows[0], *windows[1])) if windows else ("", ())
+        where, params = "", ()
+        if windows:
+            timed, all_day = windows
+            where, params = f"WHERE {_IN_WINDOWS}", (*timed, *all_day)
         row = self.db.query(
             f"""SELECT count(*) AS total,
                        count(*) FILTER (WHERE (NOT all_day AND starts_at < %s) OR (all_day AND starts_at < %s)) AS past
-                FROM {self.t} {where}""",
+                FROM {self.table} {where}""",
             (now, today_all_day, *params),
         )[0]
         return EventCounts(total=row["total"], past=row["past"], upcoming=row["total"] - row["past"])
 
     def add(self, event: Event) -> Event:
         row = self.db.query(
-            f"INSERT INTO {self.t} (title, starts_at, all_day) VALUES (%s, %s, %s) RETURNING id",
+            f"INSERT INTO {self.table} (title, starts_at, all_day) VALUES (%s, %s, %s) RETURNING id",
             (event.title, event.starts_at, event.all_day),
         )[0]
         return replace(event, id=row["id"])
 
     def update(self, event: Event) -> Event:
         self.db.execute(
-            f"UPDATE {self.t} SET title = %s, starts_at = %s, all_day = %s WHERE id = %s",
+            f"UPDATE {self.table} SET title = %s, starts_at = %s, all_day = %s WHERE id = %s",
             (event.title, event.starts_at, event.all_day, event.id),
         )
         return event
 
     def delete(self, id: int) -> bool:
-        return self.db.execute(f"DELETE FROM {self.t} WHERE id = %s", (id,)) > 0
+        return self.db.execute(f"DELETE FROM {self.table} WHERE id = %s", (id,)) > 0

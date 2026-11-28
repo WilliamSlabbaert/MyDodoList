@@ -58,7 +58,7 @@ class LiteLLMClient:
         timeout: float = 60.0,
         max_tokens: int = 2048,  # caps each reply's length (and cost); thinking tokens count towards it
         num_retries: int = 2,  # LiteLLM retries rate limits, 5xx and timeouts before giving up
-    ):
+    ) -> None:
         self.model = model
         self.api_key = api_key
         self.mock_response = mock_response
@@ -67,6 +67,7 @@ class LiteLLMClient:
         self.num_retries = num_retries
 
     def complete(self, messages: list[ChatMessage], tools: list[ToolSpec] | None = None) -> LLMReply:
+        """One LiteLLM completion; any provider error is logged and re-raised as LLMUnavailableError."""
         extra: dict[str, Any] = {"tools": [_tool_schema(t) for t in tools]} if tools else {}
         try:
             response = litellm.completion(

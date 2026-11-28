@@ -15,42 +15,6 @@
 		id: number; from: 'user' | 'bot'; text: string; local?: boolean; files?: File[]; actions?: ChatAction[];
 	};
 
-	const actionLabel = (a: ChatAction) =>
-		`Added ${a.type === 'task_created' ? 'task' : 'event'} “${a.title}”` +
-		(a.date ? ` · ${a.type === 'task_created' ? 'due ' : ''}${dmy(a.date)}` : '') +
-		(a.type === 'event_created' ? (a.time ? ` ${a.time}` : ' (all day)') : '');
-
-	const MAX_FILES = 5;
-	const MAX_FILE_MB = 10;
-	let pending = $state<File[]>([]); // attached to the next message
-	let fileError = $state('');
-	let filePicker: HTMLInputElement | undefined = $state();
-
-	const fileSize = (bytes: number) =>
-		bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-
-	function addFiles(list: FileList | null | undefined) {
-		fileError = '';
-		for (const f of list ?? []) {
-			if (pending.some((p) => p.name === f.name && p.size === f.size)) continue; // already attached
-			if (f.size > MAX_FILE_MB * 1024 * 1024) {
-				fileError = `“${f.name}” is larger than ${MAX_FILE_MB} MB.`;
-				continue;
-			}
-			if (pending.length >= MAX_FILES) {
-				fileError = `You can attach up to ${MAX_FILES} files per message.`;
-				break;
-			}
-			pending.push(f);
-		}
-		if (filePicker) filePicker.value = ''; // so picking the same file again still fires `change`
-	}
-
-	function removeFile(f: File) {
-		pending = pending.filter((p) => p !== f);
-		fileError = '';
-	}
-
 	let open = $state(false);
 	let draft = $state('');
 	let typing = $state(false);
@@ -61,9 +25,14 @@
 	let scroller: HTMLDivElement | undefined = $state();
 	let input: HTMLInputElement | undefined = $state();
 
+	const actionLabel = (a: ChatAction) =>
+		`Added ${a.type === 'task_created' ? 'task' : 'event'} “${a.title}”` +
+		(a.date ? ` · ${a.type === 'task_created' ? 'due ' : ''}${dmy(a.date)}` : '') +
+		(a.type === 'event_created' ? (a.time ? ` ${a.time}` : ' (all day)') : '');
+
 	// Sends the conversation so far (minus local-only notes) to POST /api/chat; the backend calls the model via LiteLLM.
 	// ponytail: whole history each time, capped at the API's 50-message limit; summarise older turns if chats get long
-	async function reply(): Promise<Message> {
+	async function askDodo(): Promise<Message> {
 		let history: ChatTurn[] = messages
 			.filter((m) => !m.local)
 			.map((m): ChatTurn => ({ role: m.from === 'user' ? 'user' : 'assistant', content: m.text }))
@@ -93,7 +62,6 @@
 		draft = '';
 		pending = [];
 		fileError = '';
-		scrollDown();
 		if (!text) {
 			messages.push({
 				id: nextId++, from: 'bot', local: true,
@@ -104,7 +72,7 @@
 		}
 		typing = true;
 		scrollDown();
-		const answer = await reply();
+		const answer = await askDodo();
 		typing = false;
 		messages.push(answer);
 		scrollDown();
@@ -117,6 +85,38 @@
 			input?.focus();
 			scrollDown();
 		}
+	}
+
+	// ---- Attachments: picked or dropped files wait in `pending` until the next message is sent.
+	const MAX_FILES = 5;
+	const MAX_FILE_MB = 10;
+	let pending = $state<File[]>([]);
+	let fileError = $state('');
+	let filePicker: HTMLInputElement | undefined = $state();
+
+	const fileSize = (bytes: number) =>
+		bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+
+	function addFiles(list: FileList | null | undefined) {
+		fileError = '';
+		for (const f of list ?? []) {
+			if (pending.some((p) => p.name === f.name && p.size === f.size)) continue; // already attached
+			if (f.size > MAX_FILE_MB * 1024 * 1024) {
+				fileError = `“${f.name}” is larger than ${MAX_FILE_MB} MB.`;
+				continue;
+			}
+			if (pending.length >= MAX_FILES) {
+				fileError = `You can attach up to ${MAX_FILES} files per message.`;
+				break;
+			}
+			pending.push(f);
+		}
+		if (filePicker) filePicker.value = ''; // so picking the same file again still fires `change`
+	}
+
+	function removeFile(f: File) {
+		pending = pending.filter((p) => p !== f);
+		fileError = '';
 	}
 </script>
 

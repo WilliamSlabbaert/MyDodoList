@@ -37,7 +37,6 @@
    sys-btn--danger       Rose tone.
    sys-btn--sm / --square  Smaller / icon-only square.
    sys-input             Text input / select / textarea. <input class="sys-input">
-   sys-input--ghost      Borderless inline-edit variant (list rows).
    sys-checkbox          Square checkbox; checked = inner tone block.
                          <input type="checkbox" class="sys-checkbox">
    sys-badge             Outline tag. sys-badge--c (orange), --d (muted), --alert (rose).
@@ -292,10 +291,6 @@
 		box-shadow: 0 0 0 3px rgb(var(--sys-glow) / 0.18);
 	}
 	:where(textarea.sys-input) { min-height: 5rem; resize: vertical; }
-	/* Inline-edit field: reads as plain text until hovered/focused. */
-	:where(.sys-input--ghost) { border-color: transparent; background-color: transparent; }
-	:where(.sys-input--ghost:hover) { border-color: var(--sys-line); }
-	:where(.sys-input--ghost:focus) { background-color: var(--color-base-100); }
 
 	:where(.sys-checkbox) {
 		appearance: none;

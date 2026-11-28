@@ -1,10 +1,11 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { act, events, type EventInput } from '#lib/api.js';
+	import { act, events } from '#lib/api.js';
 	import Calendar from '#lib/Calendar.svelte';
 	import DateInput from '#lib/DateInput.svelte';
 	import DateRangeFilter from '#lib/DateRangeFilter.svelte';
 	import Icon from '#lib/Icon.svelte';
+	import EventDetails from '#lib/EventDetails.svelte';
 	import Modal from '#lib/Modal.svelte';
 	import {
 		addDays, DATE_RE, dmy, fmt, fmtDate, fromLocal, inRange, parseYmd, startOfWeek, toLocal, tzLabel,
@@ -44,35 +45,40 @@
 	});
 
 	// The API sends UTC instants; everything below works in this browser's local date and time.
-	const local = $derived(
+	const localEvents = $derived(
 		data.events.map(toLocal).sort((a, b) => (a.date + (a.time ?? '')).localeCompare(b.date + (b.time ?? '')))
 	);
 	const timezone = `${userTimezone()} (${tzLabel()})`;
-
-	let title = $state('');
-	let date = $state('');
-	let time = $state('');
-	let error = $state('');
-	let adding = $state(false); // the "New event" popup
-	let addError = $state('');
 	const today = ymd(new Date());
-
-	const upcoming = $derived(local.filter((ev) => ev.date >= today).length);
+	// Same rule as the backend's count_events (so the page and Dodo agree): a timed event is upcoming until it
+	// starts; an all-day event until its day is over.
+	const isUpcoming = (ev: LocalEvent) => (ev.all_day ? ev.date >= today : new Date(ev.starts_at) > new Date());
+	const upcomingCount = $derived(localEvents.filter(isUpcoming).length);
 
 	// Date-range filter for the list view; the calendar views keep their own day/week/month navigation.
 	let from = $state('');
 	let to = $state('');
 	const filtering = $derived(!!(from || to));
 
-	// `local` is sorted by date, time, so consecutive grouping is enough.
+	// `localEvents` is sorted by date, time, so consecutive grouping is enough.
 	const groups = $derived.by(() => {
 		const g: { date: string; items: LocalEvent[] }[] = [];
-		for (const ev of local.filter((e) => inRange(e.date, from, to))) {
+		for (const ev of localEvents.filter((e) => inRange(e.date, from, to))) {
 			if (g.at(-1)?.date !== ev.date) g.push({ date: ev.date, items: [] });
 			g.at(-1)!.items.push(ev);
 		}
 		return g;
 	});
+
+	// Clicking an event (list row or calendar chip) opens its details popup.
+	let selected = $state<LocalEvent | null>(null);
+
+	// The "New event" popup. Clicking a day number in the calendar opens it with that date filled in.
+	let adding = $state(false);
+	let title = $state('');
+	let date = $state('');
+	let time = $state('');
+	let addError = $state('');
 
 	function openAdd(day = '') {
 		title = time = addError = '';
@@ -86,19 +92,6 @@
 		addError = await act(events.create({ title: title.trim(), ...fromLocal(date, time || null) }));
 		if (!addError) adding = false;
 	}
-
-	const patch = async (ev: LocalEvent, changes: Partial<EventInput>) => (error = await act(events.update(ev.id, changes)));
-	const remove = async (ev: LocalEvent) => (error = await act(events.remove(ev.id)));
-
-	// Title is required: revert on empty instead of sending a request that will 422.
-	function editTitle(ev: LocalEvent, el: HTMLInputElement) {
-		const v = el.value.trim();
-		if (!v) el.value = ev.title;
-		else if (v !== ev.title) patch(ev, { title: v });
-	}
-
-	// Clicking a day number in the calendar opens the popup with that date filled in.
-	const pickDay = (d: string) => openAdd(d);
 </script>
 
 <div class="mx-auto max-w-5xl space-y-6 p-4 lg:p-8">
@@ -107,7 +100,7 @@
 			<h1 class="sys-page-title">Events</h1>
 			<p class="sys-page-sub">
 				<span class="sys-mono">{data.events.length}</span> {data.events.length === 1 ? 'event' : 'events'} ·
-				<span class="sys-mono">{upcoming}</span> upcoming · times in {timezone}
+				<span class="sys-mono">{upcomingCount}</span> upcoming · times in {timezone}
 			</p>
 		</div>
 		<button type="button" class="sys-btn sys-btn--primary" onclick={() => openAdd()}>
@@ -140,9 +133,7 @@
 		</form>
 	</Modal>
 
-	{#if error}
-		<div role="alert" class="sys-alert sys-alert--error"><strong class="sys-label text-error">Error</strong>{error}</div>
-	{/if}
+	<EventDetails bind:event={selected} />
 
 	<div class="flex flex-wrap items-center gap-3" data-sveltekit-noscroll data-sveltekit-keepfocus>
 		<nav class="sys-tabs" aria-label="Event views">
@@ -177,18 +168,16 @@
 					</h3>
 					<ul>
 						{#each g.items as ev (ev.id)}
-							<li class="sys-row flex-wrap gap-1 px-2 py-1 sm:flex-nowrap">
-								<DateInput value={ev.date} label="Date" required ghost compact class="w-40"
-									onchange={(v) => patch(ev, fromLocal(v, ev.time))} />
-								<input type="time" class="sys-input sys-input--ghost sys-mono min-h-9 w-36" value={ev.time ?? ''}
-									aria-label="Time" title="Time in {timezone}"
-									onchange={(e) => patch(ev, fromLocal(ev.date, e.currentTarget.value || null))} />
-								{#if !ev.time}<span class="sys-badge sys-badge--d shrink-0">All day</span>{/if}
-								<input class="sys-input sys-input--ghost min-h-9 min-w-40 flex-1" value={ev.title} maxlength="500"
-									aria-label="Title" onchange={(e) => editTitle(ev, e.currentTarget)} />
-								<button class="sys-btn sys-btn--ghost sys-btn--danger sys-btn--sm sys-btn--square"
-									aria-label="Delete {ev.title}" title="Delete" onclick={() => remove(ev)}>
-									<Icon name="trash" class="size-4" />
+							<li class="sys-row p-0">
+								<button type="button" class="flex w-full min-w-0 cursor-pointer items-center gap-3 px-4 py-2.5 text-left"
+									aria-haspopup="dialog" aria-label="Show details for “{ev.title}”" onclick={() => (selected = ev)}>
+									{#if ev.time}
+										<span class="sys-mono w-16 shrink-0 text-sm">{ev.time}</span>
+									{:else}
+										<span class="sys-badge sys-badge--d w-16 shrink-0 justify-center">All day</span>
+									{/if}
+									<span class="min-w-0 flex-1 truncate">{ev.title}</span>
+									<Icon name="chevron-right" class="sys-muted size-4 shrink-0" />
 								</button>
 							</li>
 						{/each}
@@ -207,7 +196,6 @@
 			{/each}
 		</div>
 	{:else}
-		<Calendar events={local} mode={view} {cursor} onpick={pickDay}
-			ondelete={(ev) => confirm(`Delete "${ev.title}"?`) && remove(ev)} />
+		<Calendar events={localEvents} mode={view} {cursor} onpick={openAdd} onselect={(ev) => (selected = ev)} />
 	{/if}
 </div>

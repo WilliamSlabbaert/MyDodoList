@@ -25,6 +25,8 @@ class ToolCall:
 
 @dataclass(frozen=True)
 class ChatMessage:
+    """One turn of the conversation, in provider-neutral form."""
+
     role: Role
     content: str
     tool_calls: tuple[ToolCall, ...] = ()  # assistant turns that requested tools
@@ -36,6 +38,8 @@ class ChatMessage:
 
 @dataclass(frozen=True)
 class LLMReply:
+    """The model's answer: text for the user and/or tool calls to run before it can finish."""
+
     text: str
     tool_calls: tuple[ToolCall, ...] = ()
     raw: Any = field(default=None, compare=False, repr=False)
@@ -46,4 +50,6 @@ class LLMUnavailableError(Exception):
 
 
 class LLMClient(Protocol):
-    def complete(self, messages: list[ChatMessage], tools: list[ToolSpec] | None = None) -> LLMReply: ...
+    def complete(self, messages: list[ChatMessage], tools: list[ToolSpec] | None = None) -> LLMReply:
+        """One model call over the whole conversation, offering `tools`. Raises LLMUnavailableError on any failure."""
+        ...

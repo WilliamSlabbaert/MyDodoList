@@ -12,7 +12,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from app.application.services.chat_tools import WRITE_TOOLS, ChatTools
-from app.domain.llm import ChatMessage, LLMClient
+from app.domain.llm import ChatMessage, LLMClient, ToolCall
 
 SYSTEM_PROMPT = """You are Dodo, the assistant inside MyDodoList, a personal to-do list and calendar app.
 
@@ -56,21 +56,17 @@ class ChatService:
         tools: ChatTools,
         now: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC),
         system_prompt: str = SYSTEM_PROMPT,
-    ):
+    ) -> None:
         self.llm = llm
         self.tools = tools
         self.now = now
         self.system_prompt = system_prompt
 
     def reply(self, messages: list[ChatMessage], tz: ZoneInfo = ZoneInfo("UTC")) -> ChatResult:
+        """Answer the user's conversation, running any tools the model asks for (at most MAX_TOOL_ROUNDS rounds).
+        Returns the reply text plus every change the tools made."""
         # The system prompt is owned here, never by the client, so callers can't override it.
-        local_now = self.now().astimezone(tz)
-        system = (
-            f"{self.system_prompt}\n\n"
-            f"Today is {local_now:%A %d/%m/%Y} (ISO {local_now:%Y-%m-%d}) and the time is {local_now:%H:%M} "
-            f"in the user's timezone, {tz.key}. Tool arguments use ISO dates (YYYY-MM-DD)."
-        )
-        convo = [ChatMessage("system", system), *messages]
+        convo = [ChatMessage("system", self._system_prompt_for(tz)), *messages]
         actions: list[dict[str, Any]] = []
         for _ in range(MAX_TOOL_ROUNDS):
             out = self.llm.complete(convo, self.tools.specs)
@@ -78,12 +74,25 @@ class ChatService:
                 return ChatResult(out.text, actions)
             convo.append(ChatMessage("assistant", out.text, tool_calls=out.tool_calls, raw=out.raw))
             for call in out.tool_calls:
-                if call.name in WRITE_TOOLS and len(actions) >= MAX_WRITES_PER_MESSAGE:
-                    content = json.dumps({"error": f"limit reached: at most {MAX_WRITES_PER_MESSAGE} additions per message"})
-                else:
-                    result = self.tools.run(call, tz)
-                    content = result.content
-                    if result.action:
-                        actions.append(result.action)
+                content = self._run_tool(call, tz, actions)
                 convo.append(ChatMessage("tool", content, tool_call_id=call.id))
         return ChatResult(GAVE_UP, actions)
+
+    def _system_prompt_for(self, tz: ZoneInfo) -> str:
+        """The fixed prompt plus today's date and time in the user's timezone, so the model can resolve "tomorrow"."""
+        local_now = self.now().astimezone(tz)
+        return (
+            f"{self.system_prompt}\n\n"
+            f"Today is {local_now:%A %d/%m/%Y} (ISO {local_now:%Y-%m-%d}) and the time is {local_now:%H:%M} "
+            f"in the user's timezone, {tz.key}. Tool arguments use ISO dates (YYYY-MM-DD)."
+        )
+
+    def _run_tool(self, call: ToolCall, tz: ZoneInfo, actions: list[dict[str, Any]]) -> str:
+        """Run one tool call and return its JSON result; a change it made is appended to `actions`."""
+        # Only write tools produce actions, so len(actions) is the number of writes so far.
+        if call.name in WRITE_TOOLS and len(actions) >= MAX_WRITES_PER_MESSAGE:
+            return json.dumps({"error": f"limit reached: at most {MAX_WRITES_PER_MESSAGE} additions per message"})
+        result = self.tools.run(call, tz)
+        if result.action:
+            actions.append(result.action)
+        return result.content

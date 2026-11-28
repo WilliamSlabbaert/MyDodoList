@@ -1,31 +1,33 @@
 <script lang="ts">
 	import { act, tasks, type Task } from '#lib/api.js';
-	import { inRange, ymd } from '#lib/dates.js';
+	import { dmy, inRange, ymd } from '#lib/dates.js';
 	import DateInput from '#lib/DateInput.svelte';
 	import DateRangeFilter from '#lib/DateRangeFilter.svelte';
 	import Icon from '#lib/Icon.svelte';
 	import Modal from '#lib/Modal.svelte';
+	import TaskDetails from '#lib/TaskDetails.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 	let title = $state('');
 	let due = $state('');
-	let error = $state('');
+	let toggleError = $state(''); // a failed checkbox toggle in the lists
 	let adding = $state(false); // the "New task" popup
 	let addError = $state('');
+	let selected = $state<Task | null>(null); // the task shown in the details popup
 	const today = ymd(new Date());
 
-	const open = $derived(data.tasks.filter((t) => !t.done));
-	const done = $derived(data.tasks.filter((t) => t.done));
-	const overdueCount = $derived(open.filter((t) => t.due && t.due < today).length);
-	const pct = $derived(data.tasks.length ? Math.round((done.length / data.tasks.length) * 100) : 0);
+	const openTasks = $derived(data.tasks.filter((t) => !t.done));
+	const doneTasks = $derived(data.tasks.filter((t) => t.done));
+	const overdueCount = $derived(openTasks.filter((t) => t.due && t.due < today).length);
+	const pct = $derived(data.tasks.length ? Math.round((doneTasks.length / data.tasks.length) * 100) : 0);
 
 	// Date-range filter (by due date) applies to the lists only; the stats above stay an overview of everything.
 	let from = $state('');
 	let to = $state('');
 	const filtering = $derived(!!(from || to));
-	const openShown = $derived(open.filter((t) => inRange(t.due, from, to)));
-	const doneShown = $derived(done.filter((t) => inRange(t.due, from, to)));
+	const openShown = $derived(openTasks.filter((t) => inRange(t.due, from, to)));
+	const doneShown = $derived(doneTasks.filter((t) => inRange(t.due, from, to)));
 
 	function openAdd() {
 		title = due = addError = '';
@@ -39,28 +41,23 @@
 		if (!addError) adding = false;
 	}
 
-	const patch = async (t: Task, changes: Partial<Omit<Task, 'id'>>) => (error = await act(tasks.update(t.id, changes)));
-
-	function editTitle(t: Task, el: HTMLInputElement) {
-		const v = el.value.trim();
-		if (!v) el.value = t.title; // title is required; revert instead of erroring
-		else if (v !== t.title) patch(t, { title: v });
-	}
+	// The checkbox stays in the row for a quick toggle; everything else is edited in the details popup.
+	const toggleDone = async (t: Task) => (toggleError = await act(tasks.update(t.id, { done: !t.done })));
 </script>
 
 {#snippet row(t: Task)}
 	{@const overdue = !t.done && !!t.due && t.due < today}
-	<li class="sys-row gap-2 px-4" class:sys-row--done={t.done} class:sys-row--overdue={overdue}>
+	<li class="sys-row gap-2 py-0 pr-2 pl-4" class:sys-row--done={t.done} class:sys-row--overdue={overdue}>
 		<input type="checkbox" class="sys-checkbox" checked={t.done}
-			onchange={() => patch(t, { done: !t.done })} aria-label="Mark “{t.title}” done" />
-		<input class="sys-input sys-input--ghost sys-row__text min-h-9 min-w-0 flex-1" value={t.title} maxlength="500"
-			aria-label="Title" onchange={(e) => editTitle(t, e.currentTarget)} />
-		{#if overdue}<span class="sys-badge sys-badge--alert">Overdue</span>{/if}
-		<DateInput value={t.due ?? ''} label="Due date" ghost compact class="w-40 shrink-0"
-			inputClass={overdue ? 'text-error' : ''} onchange={(v) => patch(t, { due: v || null })} />
-		<button class="sys-btn sys-btn--ghost sys-btn--danger sys-btn--sm sys-btn--square"
-			aria-label="Delete “{t.title}”" onclick={async () => (error = await act(tasks.remove(t.id)))}>
-			<Icon name="trash" class="size-4" />
+			onchange={() => toggleDone(t)} aria-label="Mark “{t.title}” done" />
+		<button type="button" class="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-2.5 text-left"
+			aria-haspopup="dialog" aria-label="Show details for “{t.title}”" onclick={() => (selected = t)}>
+			<span class="sys-row__text min-w-0 flex-1 truncate">{t.title}</span>
+			{#if overdue}<span class="sys-badge sys-badge--alert">Overdue</span>{/if}
+			<span class="sys-mono shrink-0 text-sm" class:text-error={overdue} class:sys-muted={!t.due}>
+				{t.due ? dmy(t.due) : 'No date'}
+			</span>
+			<Icon name="chevron-right" class="sys-muted size-4 shrink-0" />
 		</button>
 	</li>
 {/snippet}
@@ -77,7 +74,7 @@
 		<div>
 			<h1 class="sys-page-title">Tasks</h1>
 			<p class="sys-page-sub">
-				{open.length} open{#if overdueCount}, {overdueCount} overdue{/if} · {done.length} done
+				{openTasks.length} open{#if overdueCount}, {overdueCount} overdue{/if} · {doneTasks.length} done
 			</p>
 		</div>
 		<button type="button" class="sys-btn sys-btn--primary" onclick={openAdd}>
@@ -86,9 +83,9 @@
 	</header>
 
 	<section class="sys-window sys-window--plain flex flex-wrap items-center gap-x-8 gap-y-3" aria-label="Task progress">
-		{@render stat('Open', open.length)}
+		{@render stat('Open', openTasks.length)}
 		{@render stat('Overdue', overdueCount, overdueCount ? 'text-error' : '')}
-		{@render stat('Done', done.length, 'text-success')}
+		{@render stat('Done', doneTasks.length, 'text-success')}
 		<div class="min-w-48 flex-1">
 			<div class="flex items-baseline justify-between">
 				<span class="sys-label">Completion</span>
@@ -117,8 +114,10 @@
 		</form>
 	</Modal>
 
-	{#if error}
-		<div role="alert" class="sys-alert sys-alert--error"><strong class="sys-label text-error">Error</strong>{error}</div>
+	<TaskDetails bind:task={selected} />
+
+	{#if toggleError}
+		<div role="alert" class="sys-alert sys-alert--error"><strong class="sys-label text-error">Error</strong>{toggleError}</div>
 	{/if}
 
 	{#if data.tasks.length === 0}

@@ -8,13 +8,18 @@ export type EventInput = { title: string; starts_at: string; all_day: boolean };
 
 type Fetch = typeof fetch;
 
-async function request<T>(path: string, init: RequestInit = {}, f: Fetch = fetch): Promise<T> {
-	const r = await f(`/api/${path}`, { ...init, headers: { 'Content-Type': 'application/json' } });
-	if (!r.ok) {
-		const d = (await r.json().catch(() => ({}))).detail;
-		throw new Error(Array.isArray(d) ? d.map((x: { msg: string }) => x.msg).join('; ') : d || r.statusText);
-	}
-	return (r.status === 204 ? undefined : await r.json()) as T;
+/** Calls /api/<path> and returns the JSON body (undefined for 204). Throws an Error with the API's message. */
+async function request<T>(path: string, init: RequestInit = {}, fetchFn: Fetch = fetch): Promise<T> {
+	const res = await fetchFn(`/api/${path}`, { ...init, headers: { 'Content-Type': 'application/json' } });
+	if (!res.ok) throw new Error(await errorMessage(res));
+	return (res.status === 204 ? undefined : await res.json()) as T;
+}
+
+// FastAPI sends `detail` as a string, or as a list of { msg } for validation errors (422).
+async function errorMessage(res: Response): Promise<string> {
+	const detail = (await res.json().catch(() => ({}))).detail;
+	if (Array.isArray(detail)) return detail.map((d: { msg: string }) => d.msg).join('; ');
+	return detail || res.statusText;
 }
 
 function resource<T extends { id: number }, Create>(name: string) {
@@ -42,9 +47,9 @@ export const chat = (messages: ChatTurn[]) =>
 	});
 
 /** Run a mutation, then reload page data. Returns an error message ('' on success). */
-export async function act(p: Promise<unknown>): Promise<string> {
+export async function act(mutation: Promise<unknown>): Promise<string> {
 	try {
-		await p;
+		await mutation;
 		await invalidateAll();
 		return '';
 	} catch (e) {

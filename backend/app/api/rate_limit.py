@@ -15,7 +15,7 @@ class RateLimiter:
     and several workers would each keep their own count. Move to Redis + a real client id when that matters.
     """
 
-    def __init__(self, limit: int, window: float = 60.0, clock: Callable[[], float] = time.monotonic):
+    def __init__(self, limit: int, window: float = 60.0, clock: Callable[[], float] = time.monotonic) -> None:
         self.limit = limit
         self.window = window
         self.clock = clock

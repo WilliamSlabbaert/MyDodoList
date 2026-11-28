@@ -17,22 +17,22 @@ router = APIRouter(prefix="/api/events", tags=["events"])
 
 
 @router.get("", response_model=list[EventOut])
-def list_events(svc: Service):
+def list_events(svc: Service) -> list[Event]:
     return svc.list()
 
 
 @router.post("", response_model=EventOut, status_code=201)
-def create_event(body: EventCreate, svc: Service):
+def create_event(body: EventCreate, svc: Service) -> Event:
     return svc.create(Event(id=None, **body.model_dump()))
 
 
 @router.get("/{id}", response_model=EventOut)
-def get_event(id: int, svc: Service):
+def get_event(id: int, svc: Service) -> Event:
     return svc.get(id)
 
 
 @router.patch("/{id}", response_model=EventOut)
-def update_event(id: int, body: EventUpdate, svc: Service):
+def update_event(id: int, body: EventUpdate, svc: Service) -> Event:
     return svc.update(id, body.model_dump(exclude_unset=True))
 
 

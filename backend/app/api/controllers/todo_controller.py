@@ -17,22 +17,22 @@ router = APIRouter(prefix="/api/tasks", tags=["tasks"])
 
 
 @router.get("", response_model=list[TaskOut])
-def list_tasks(svc: Service):
+def list_tasks(svc: Service) -> list[Task]:
     return svc.list()
 
 
 @router.post("", response_model=TaskOut, status_code=201)
-def create_task(body: TaskCreate, svc: Service):
+def create_task(body: TaskCreate, svc: Service) -> Task:
     return svc.create(Task(id=None, **body.model_dump()))
 
 
 @router.get("/{id}", response_model=TaskOut)
-def get_task(id: int, svc: Service):
+def get_task(id: int, svc: Service) -> Task:
     return svc.get(id)
 
 
 @router.patch("/{id}", response_model=TaskOut)
-def update_task(id: int, body: TaskUpdate, svc: Service):
+def update_task(id: int, body: TaskUpdate, svc: Service) -> Task:
     return svc.update(id, body.model_dump(exclude_unset=True))
 
 

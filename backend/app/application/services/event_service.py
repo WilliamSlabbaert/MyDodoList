@@ -1,5 +1,6 @@
 """Application layer: calendar event use cases."""
 import datetime as dt
+from dataclasses import replace
 from zoneinfo import ZoneInfo
 
 from app.application.errors import InvalidInputError
@@ -23,17 +24,17 @@ class EventService(CrudService[Event]):
     entity_name = "Event"
     repo: EventRepository
 
-    def __init__(self, repo: EventRepository):
+    def __init__(self, repo: EventRepository) -> None:
         super().__init__(repo)
 
     def validate(self, event: Event) -> Event:
+        """Require a timezone-aware start and store it as UTC; all-day events must sit at 00:00 UTC."""
         if event.starts_at.tzinfo is None:
             raise InvalidInputError("starts_at must include a timezone")
         starts_at = event.starts_at.astimezone(dt.UTC)
         if event.all_day and starts_at.time() != dt.time(0):
             raise InvalidInputError("all-day events must start at 00:00 UTC on their date (e.g. 2026-12-08T00:00:00Z)")
-        event.starts_at = starts_at
-        return event
+        return replace(event, starts_at=starts_at)  # a copy: never change the caller's object
 
     def list_between(self, start: dt.date, end: dt.date, tz: ZoneInfo, limit: int) -> list[Event]:
         """Events on local dates [start, end] for a viewer in `tz`, filtered and limited in the database."""
