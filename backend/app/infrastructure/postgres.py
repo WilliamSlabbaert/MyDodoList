@@ -1,0 +1,126 @@
+"""Infrastructure layer: Postgres implementations of the domain Repository port."""
+import re
+from dataclasses import replace
+from typing import Any
+
+from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
+
+from app.domain.models import Event, Task
+
+_IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+
+
+class Database:
+    """Connection pool + schema bootstrap.
+
+    `schema` lets tests run in a throwaway schema. Tables are schema-qualified in SQL instead of
+    relying on `SET search_path`, because Neon's pooled endpoint (PgBouncer, transaction mode)
+    doesn't keep session settings between transactions.
+    """
+
+    def __init__(self, url: str, schema: str = "public"):
+        if not _IDENTIFIER.match(schema):
+            raise ValueError(f"invalid schema name: {schema!r}")
+        self.schema = schema
+        # prepare_threshold=None: PgBouncer in transaction mode can't use server-side prepared statements.
+        # ponytail: small fixed pool; size it from load once there is real traffic.
+        self.pool = ConnectionPool(
+            url, min_size=1, max_size=5, open=True, kwargs={"prepare_threshold": None, "row_factory": dict_row}
+        )
+        tasks, events = self.table("tasks"), self.table("events")
+        with self.pool.connection() as conn:
+            conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
+            conn.execute(f"""
+                CREATE TABLE IF NOT EXISTS {tasks} (
+                    id    INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                    title TEXT    NOT NULL,
+                    due   DATE,
+                    done  BOOLEAN NOT NULL DEFAULT FALSE
+                )""")
+            conn.execute(f"""
+                CREATE TABLE IF NOT EXISTS {events} (
+                    id    INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    date  DATE NOT NULL,
+                    time  TIME
+                )""")
+
+    def table(self, name: str) -> str:
+        return f'"{self.schema}"."{name}"'  # schema validated above; names are internal constants
+
+    def query(self, sql: str, params: tuple = ()) -> list[dict[str, Any]]:
+        """SELECT, or a write with RETURNING. The pool commits when the block exits cleanly."""
+        with self.pool.connection() as conn:
+            return conn.execute(sql, params).fetchall()
+
+    def execute(self, sql: str, params: tuple = ()) -> int:
+        """Write without RETURNING; returns the affected row count."""
+        with self.pool.connection() as conn:
+            return conn.execute(sql, params).rowcount
+
+    def close(self) -> None:
+        self.pool.close()
+
+
+class PostgresTaskRepository:
+    def __init__(self, db: Database):
+        self.db = db
+        self.t = db.table("tasks")
+
+    def list(self) -> list[Task]:
+        rows = self.db.query(f"SELECT id, title, due, done FROM {self.t} ORDER BY done, due NULLS LAST, id")
+        return [Task(**r) for r in rows]
+
+    def get(self, id: int) -> Task | None:
+        rows = self.db.query(f"SELECT id, title, due, done FROM {self.t} WHERE id = %s", (id,))
+        return Task(**rows[0]) if rows else None
+
+    def add(self, task: Task) -> Task:
+        row = self.db.query(
+            f"INSERT INTO {self.t} (title, due, done) VALUES (%s, %s, %s) RETURNING id",
+            (task.title, task.due, task.done),
+        )[0]
+        return replace(task, id=row["id"])
+
+    def update(self, task: Task) -> Task:
+        self.db.execute(
+            f"UPDATE {self.t} SET title = %s, due = %s, done = %s WHERE id = %s",
+            (task.title, task.due, task.done, task.id),
+        )
+        return task
+
+    def delete(self, id: int) -> bool:
+        return self.db.execute(f"DELETE FROM {self.t} WHERE id = %s", (id,)) > 0
+
+
+class PostgresEventRepository:
+    def __init__(self, db: Database):
+        self.db = db
+        self.t = db.table("events")
+
+    def list(self) -> list[Event]:
+        # All-day events (time NULL) first within a day, matching the frontend's sort.
+        rows = self.db.query(f"SELECT id, title, date, time FROM {self.t} ORDER BY date, time NULLS FIRST, id")
+        return [Event(**r) for r in rows]
+
+    def get(self, id: int) -> Event | None:
+        rows = self.db.query(f"SELECT id, title, date, time FROM {self.t} WHERE id = %s", (id,))
+        return Event(**rows[0]) if rows else None
+
+    def add(self, event: Event) -> Event:
+        row = self.db.query(
+            f"INSERT INTO {self.t} (title, date, time) VALUES (%s, %s, %s) RETURNING id",
+            (event.title, event.date, event.time),
+        )[0]
+        return replace(event, id=row["id"])
+
+    def update(self, event: Event) -> Event:
+        self.db.execute(
+            f"UPDATE {self.t} SET title = %s, date = %s, time = %s WHERE id = %s",
+            (event.title, event.date, event.time, event.id),
+        )
+        return event
+
+    def delete(self, id: int) -> bool:
+        return self.db.execute(f"DELETE FROM {self.t} WHERE id = %s", (id,)) > 0

@@ -1,5 +1,10 @@
-"""Composition root: wires infrastructure -> services -> API. Run from backend/: uvicorn app.main:app --reload"""
+"""Composition root: wires infrastructure -> services -> API.
+
+Run from backend/:  uvicorn app.main:create_app --factory --reload
+(factory mode: importing this module doesn't open a database connection)
+"""
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -13,7 +18,7 @@ from app.application.services.event_service import EventService
 from app.application.services.todo_service import TodoService
 from app.domain.llm import LLMClient, LLMUnavailableError
 from app.infrastructure.litellm_client import LiteLLMClient
-from app.infrastructure.sqlite import Database, SqliteEventRepository, SqliteTaskRepository
+from app.infrastructure.postgres import Database, PostgresEventRepository, PostgresTaskRepository
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
@@ -32,13 +37,24 @@ def default_llm() -> LLMClient:
     return LiteLLMClient("openai/dodo-offline-mock", mock_response=OFFLINE_REPLY)
 
 
-def create_app(db_path: str | None = None, llm: LLMClient | None = None) -> FastAPI:
-    # `or` (not a get() default) so an empty `DODO_DB=` line in .env also falls back to the default file.
-    db = Database(db_path or os.environ.get("DODO_DB") or str(BACKEND_DIR / "dodo.db"))
+def database_url() -> str:
+    url = os.environ.get("DODO_DB")
+    if not url:
+        raise RuntimeError("DODO_DB is not set: put your Postgres connection string in backend/.env (see .env.example)")
+    return url
 
-    app = FastAPI(title="MyDodoList")
-    app.state.todo_service = TodoService(SqliteTaskRepository(db))
-    app.state.event_service = EventService(SqliteEventRepository(db))
+
+def create_app(db_url: str | None = None, db_schema: str = "public", llm: LLMClient | None = None) -> FastAPI:
+    db = Database(db_url or database_url(), schema=db_schema)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        yield
+        db.close()
+
+    app = FastAPI(title="MyDodoList", lifespan=lifespan)
+    app.state.todo_service = TodoService(PostgresTaskRepository(db))
+    app.state.event_service = EventService(PostgresEventRepository(db))
     app.state.chat_service = ChatService(llm or default_llm())
 
     @app.exception_handler(NotFoundError)
@@ -53,6 +69,3 @@ def create_app(db_path: str | None = None, llm: LLMClient | None = None) -> Fast
     for controller in (todo_controller, event_controller, chat_controller):
         app.include_router(controller.router)
     return app
-
-
-app = create_app()
