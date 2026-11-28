@@ -6,10 +6,11 @@
 </script>
 
 <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by date range">
-	<span class="sys-label">Date range</span>
-	<DateInput bind:value={from} label="From date" max={to || undefined} compact class="w-40" />
+	<!-- Phone: label on its own line, then From – To sharing the row. -->
+	<span class="sys-label basis-full sm:basis-auto">Date range</span>
+	<DateInput bind:value={from} label="From date" max={to || undefined} compact class="min-w-0 flex-1 sm:w-40 sm:flex-none" />
 	<span class="sys-muted" aria-hidden="true">–</span>
-	<DateInput bind:value={to} label="To date" min={from || undefined} compact class="w-40" />
+	<DateInput bind:value={to} label="To date" min={from || undefined} compact class="min-w-0 flex-1 sm:w-40 sm:flex-none" />
 	{#if from || to}
 		<button type="button" class="sys-btn sys-btn--ghost sys-btn--sm" onclick={() => (from = to = '')}>Clear</button>
 	{/if}

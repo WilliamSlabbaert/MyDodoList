@@ -124,7 +124,7 @@
 	}
 </script>
 
-<div class="mx-auto max-w-5xl space-y-6 p-4 lg:p-8">
+<div class="mx-auto max-w-5xl space-y-6 2xl:max-w-7xl p-4 lg:p-8">
 	<header class="flex flex-wrap items-end justify-between gap-3">
 		<div>
 			<h1 class="sys-page-title">Events</h1>
@@ -205,7 +205,7 @@
 				</a>
 			</div>
 		{:else}
-			<div class="sm:ml-auto"><DateRangeFilter bind:from bind:to /></div>
+			<div class="w-full sm:ml-auto sm:w-auto"><DateRangeFilter bind:from bind:to /></div>
 		{/if}
 	</div>
 

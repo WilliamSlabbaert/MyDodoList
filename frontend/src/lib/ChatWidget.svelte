@@ -141,7 +141,7 @@
 <div class="fixed right-4 bottom-4 z-30 flex flex-col items-end gap-3">
 	{#if open}
 		<section id="chat-panel" aria-label="Chat with Dodo" transition:fly={{ y: 8, duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 150 }}
-			class="sys-window flex h-[min(32rem,calc(100dvh-7rem))] w-[min(24rem,calc(100vw-2rem))] flex-col p-0"
+			class="sys-window flex h-[calc(100dvh-7rem)] sm:h-[min(32rem,calc(100dvh-7rem))] w-[min(24rem,calc(100vw-2rem))] flex-col p-0"
 			ondragover={(e) => e.preventDefault()}
 			ondrop={(e) => { e.preventDefault(); addFiles(e.dataTransfer?.files); }}>
 			<header class="flex items-center gap-3 border-b border-(--sys-line) px-3 py-2">
@@ -150,7 +150,7 @@
 					<h2 class="text-base leading-tight font-semibold">Dodo</h2>
 					<p class="sys-muted text-xs">Assistant · preview</p>
 				</div>
-				<button class="sys-btn sys-btn--ghost sys-btn--sm sys-btn--square" aria-label="Close chat" onclick={toggle}>
+				<button class="sys-btn sys-btn--ghost sys-btn--sm sys-btn--square max-sm:min-h-10 max-sm:min-w-10" aria-label="Close chat" onclick={toggle}>
 					<Icon name="close" class="size-4" />
 				</button>
 			</header>
@@ -195,7 +195,7 @@
 					<div class="flex flex-col items-start gap-1.5">
 						<p class="sys-muted text-xs">Try asking:</p>
 						{#each SUGGESTIONS as s (s)}
-							<button type="button" class="sys-btn sys-btn--sm h-auto text-left font-normal normal-case"
+							<button type="button" class="sys-btn sys-btn--sm h-auto text-left max-sm:min-h-10 font-normal normal-case"
 								onclick={() => sendSuggestion(s)}>{s}</button>
 						{/each}
 					</div>
@@ -216,7 +216,7 @@
 									<Icon name="file" class="size-3.5 shrink-0" />
 									<span class="max-w-36 truncate" title={f.name}>{f.name}</span>
 									<span class="sys-muted shrink-0">{fileSize(f.size)}</span>
-									<button type="button" class="sys-btn sys-btn--ghost sys-btn--square min-h-5 min-w-5 p-0"
+									<button type="button" class="sys-btn sys-btn--ghost sys-btn--square min-h-5 min-w-5 p-0 max-sm:min-h-9 max-sm:min-w-9"
 										aria-label="Remove {f.name}" onclick={() => removeFile(f)}>
 										<Icon name="close" class="size-3" />
 									</button>

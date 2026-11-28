@@ -450,7 +450,7 @@
 	}
 	:where(.sys-markdown pre) { overflow-x: auto; padding: 0.5em 0.6em; border-radius: 4px; background: var(--color-base-100); }
 	:where(.sys-markdown pre code) { padding: 0; background: none; }
-	:where(.sys-markdown table) { border-collapse: collapse; font-size: 0.875em; }
+	:where(.sys-markdown table) { display: block; overflow-x: auto; overflow-wrap: normal; border-collapse: collapse; font-size: 0.875em; }
 	:where(.sys-markdown th, .sys-markdown td) { padding: 0.2em 0.5em; border: 1px solid var(--sys-line); text-align: left; }
 	:where(.sys-markdown hr) { margin: 0.6em 0; border: 0; border-top: 1px solid var(--sys-line); }
 

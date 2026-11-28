@@ -47,9 +47,12 @@
 
 {#snippet row(t: Task)}
 	{@const overdue = !t.done && !!t.due && t.due < today}
-	<li class="sys-row gap-2 py-0 pr-2 pl-4" class:sys-row--done={t.done} class:sys-row--overdue={overdue}>
-		<input type="checkbox" class="sys-checkbox" checked={t.done}
-			onchange={() => toggleDone(t)} aria-label="Mark “{t.title}” done" />
+	<li class="sys-row gap-2 py-0 pr-2 pl-0" class:sys-row--done={t.done} class:sys-row--overdue={overdue}>
+		<!-- The label stretches the checkbox's hit area to the row height for touch. -->
+		<label class="flex cursor-pointer items-center self-stretch pr-1 pl-4">
+			<input type="checkbox" class="sys-checkbox" checked={t.done}
+				onchange={() => toggleDone(t)} aria-label="Mark “{t.title}” done" />
+		</label>
 		<button type="button" class="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-2.5 text-left"
 			aria-haspopup="dialog" aria-label="Show details for “{t.title}”" onclick={() => (selected = t)}>
 			<span class="sys-row__text min-w-0 flex-1 truncate">{t.title}</span>

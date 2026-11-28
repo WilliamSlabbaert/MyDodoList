@@ -52,7 +52,7 @@
 				{#each links as l (l.href)}
 					{@const active = page.url.pathname.startsWith(l.href)}
 					<li>
-						<a href={l.href} class:menu-active={active} aria-current={active ? 'page' : undefined}
+						<a href={l.href} class="py-2.5" class:menu-active={active} aria-current={active ? 'page' : undefined}
 							onclick={() => (open = false)}>
 							<Icon name={l.icon} />{l.label}
 						</a>
