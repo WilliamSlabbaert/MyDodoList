@@ -1,8 +1,8 @@
 """API layer: request/response DTOs and validation at the trust boundary."""
 import datetime as dt
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 
@@ -45,3 +45,17 @@ class EventOut(BaseModel):
     title: str
     date: dt.date
     time: dt.time | None
+
+
+class ChatMessageIn(BaseModel):
+    # No "system" role: the server owns the system prompt, clients can't inject one.
+    role: Literal["user", "assistant"]
+    content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+
+
+class ChatRequest(BaseModel):
+    messages: list[ChatMessageIn] = Field(min_length=1, max_length=50)
+
+
+class ChatResponse(BaseModel):
+    reply: str

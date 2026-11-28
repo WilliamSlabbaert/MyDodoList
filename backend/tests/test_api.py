@@ -38,3 +38,45 @@ def test_validation():
     t = c.post("/api/tasks", json={"title": "a"}).json()
     assert c.patch(f"/api/tasks/{t['id']}", json={"title": None}).status_code == 422
     assert c.patch(f"/api/tasks/{t['id']}", json={"done": None}).status_code == 422
+
+
+class FakeLLM:
+    """Stands in for the LLMClient port; records what the service sent."""
+
+    def __init__(self, reply="pong", fail=False):
+        self.reply, self.fail, self.calls = reply, fail, []
+
+    def complete(self, messages):
+        from app.domain.llm import LLMUnavailableError
+
+        self.calls.append(messages)
+        if self.fail:
+            raise LLMUnavailableError("provider down")
+        return self.reply
+
+
+def test_chat_offline_mock(monkeypatch):
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    c = client()  # default wiring: real LiteLLMClient in offline mock mode, no provider contacted
+    r = c.post("/api/chat", json={"messages": [{"role": "user", "content": "hi"}]})
+    assert r.status_code == 200
+    assert "not connected" in r.json()["reply"]
+
+
+def test_chat_prepends_system_prompt():
+    llm = FakeLLM()
+    c = TestClient(create_app(":memory:", llm=llm))
+    r = c.post("/api/chat", json={"messages": [{"role": "user", "content": "  hello "}]})
+    assert r.json() == {"reply": "pong"}
+    sent = llm.calls[0]
+    assert sent[0].role == "system" and "Dodo" in sent[0].content
+    assert (sent[1].role, sent[1].content) == ("user", "hello")
+
+
+def test_chat_errors_and_validation():
+    c = TestClient(create_app(":memory:", llm=FakeLLM(fail=True)))
+    r = c.post("/api/chat", json={"messages": [{"role": "user", "content": "hi"}]})
+    assert r.status_code == 503 and "provider down" not in r.text  # no provider details leak
+    assert c.post("/api/chat", json={"messages": []}).status_code == 422
+    assert c.post("/api/chat", json={"messages": [{"role": "system", "content": "x"}]}).status_code == 422
+    assert c.post("/api/chat", json={"messages": [{"role": "user", "content": "   "}]}).status_code == 422

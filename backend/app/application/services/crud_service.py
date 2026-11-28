@@ -1,21 +1,20 @@
-"""Application layer: use cases. Depends on the domain only."""
+"""Application layer: shared CRUD behaviour for entity services. Depends on the domain only."""
 from dataclasses import replace
 from typing import Any, Generic, TypeVar
 
+from app.application.errors import NotFoundError
 from app.domain.repositories import Repository
 
 T = TypeVar("T")
 
 
-class NotFoundError(Exception):
-    pass
-
-
-# ponytail: one generic CRUD service; give tasks/events their own class when they gain distinct business rules
 class CrudService(Generic[T]):
-    def __init__(self, repo: Repository[T], name: str):
+    """Base for TodoService and EventService. Subclasses set `entity_name` and hold their own rules."""
+
+    entity_name = "Item"
+
+    def __init__(self, repo: Repository[T]):
         self.repo = repo
-        self.name = name
 
     def list(self) -> list[T]:
         return self.repo.list()
@@ -23,7 +22,7 @@ class CrudService(Generic[T]):
     def get(self, id: int) -> T:
         entity = self.repo.get(id)
         if entity is None:
-            raise NotFoundError(f"{self.name} {id} not found")
+            raise NotFoundError(f"{self.entity_name} {id} not found")
         return entity
 
     def create(self, entity: T) -> T:
@@ -34,4 +33,4 @@ class CrudService(Generic[T]):
 
     def delete(self, id: int) -> None:
         if not self.repo.delete(id):
-            raise NotFoundError(f"{self.name} {id} not found")
+            raise NotFoundError(f"{self.entity_name} {id} not found")

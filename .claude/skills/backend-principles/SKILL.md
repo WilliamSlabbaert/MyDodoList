@@ -10,12 +10,17 @@ Applies to every change under `backend/`. Read the files you're about to touch f
 ## The layers (dependencies point inward only)
 
 ```
-api/            → HTTP: routes, Pydantic DTOs, validation, status codes
-application/    → use cases (services); raises domain errors like NotFoundError
-domain/         → entities (dataclasses) + Repository protocol; imports nothing from other layers
-infrastructure/ → SQLite repositories implementing the domain protocol
+api/controllers/<name>_controller.py → HTTP routes (one router per resource), DTO ↔ entity mapping
+api/schemas.py                       → Pydantic DTOs + validation
+application/services/<name>_service.py → use cases: TodoService, EventService, ChatService
+application/services/crud_service.py → CrudService[T] base the entity services extend
+application/errors.py                → NotFoundError (mapped to 404 in main.py)
+domain/         → entities, ports (Repository, LLMClient), domain errors; imports nothing from other layers
+infrastructure/ → adapters: SQLite repositories, LiteLLMClient
 main.py         → composition root: the ONLY place concrete classes are wired together
 ```
+
+Naming: services and controllers are named after what they serve (`TodoService` / `todo_controller`), never a generic `services.py` or `routes.py`.
 
 - `domain/` imports no FastAPI, Pydantic, sqlite3 or other layers.
 - `application/` imports `domain/` only. It never sees HTTP types or SQL.
@@ -34,7 +39,7 @@ main.py         → composition root: the ONLY place concrete classes are wired 
 ## KISS
 
 - Choose the simplest thing that works and reads clearly. Stdlib first (`sqlite3`, `dataclasses`, `datetime`), and no new dependency unless the user asks or it removes real complexity.
-- No speculative abstractions. That means no base class, factory, plugin system or config flag until a second real use exists. `CrudService[T]` stays generic until tasks and events actually need different rules. Then give that one entity its own service.
+- No speculative abstractions. That means no base class, factory, plugin system or config flag until a second real use exists. Shared CRUD lives once in `CrudService[T]`. Entity-specific rules go in that entity's subclass (`TodoService`, `EventService`), never in the base.
 - Plain functions and flat control flow beat clever metaprogramming.
 - Validate at the boundary (Pydantic schemas in `api/`), then trust the types inside.
 
@@ -44,7 +49,7 @@ main.py         → composition root: the ONLY place concrete classes are wired 
   - field limits and validation live in `api/schemas.py`;
   - the table schema lives in `infrastructure/sqlite.py`;
   - not-found handling is `NotFoundError` plus the single handler in `main.py`.
-- Reuse what exists before writing new code: `CrudService`, `Repository[T]`, `Database.query/execute`, `_iso`, the `Title` type.
+- Reuse what exists before writing new code: `CrudService`, `Repository[T]`, `LLMClient`, `Database.query/execute`, `_iso`, the `Title` type.
 - Rule of three: extract a shared helper the third time logic repeats, not the second. Two similar repositories (task/event) are fine. Duplication is cheaper than the wrong abstraction.
 - Don't copy a block between routes. If routes for a new entity mirror the existing ones exactly, that's acceptable boilerplate; shared *logic* belongs in the service.
 
@@ -53,9 +58,12 @@ main.py         → composition root: the ONLY place concrete classes are wired 
 1. `domain/models.py`: add a dataclass.
 2. `infrastructure/sqlite.py`: add the table to `SCHEMA` and a `Sqlite<Name>Repository` with `_to_entity`.
 3. `api/schemas.py`: add `<Name>Create`, `<Name>Update` (partial, explicit null rejected for required fields) and `<Name>Out`.
-4. `api/routes.py`: add a router, using `Depends` to get the service.
-5. `main.py`: wire `CrudService(Sqlite<Name>Repository(db), "<Name>")` and include the router.
-6. `tests/test_api.py`: add one CRUD test and one validation test.
+4. `application/services/<name>_service.py`: add `class <Name>Service(CrudService[<Name>])` with `entity_name = "<Name>"`.
+5. `api/controllers/<name>_controller.py`: add `router` plus a `get_<name>_service` dependency, using `Depends` to get the service.
+6. `main.py`: wire `app.state.<name>_service = <Name>Service(Sqlite<Name>Repository(db))` and add the controller to the router loop.
+7. `tests/test_api.py`: add one CRUD test and one validation test.
+
+External services (LLMs, email, etc.) follow the same shape: a Protocol port in `domain/`, an adapter in `infrastructure/` that translates provider errors into a domain error, a service in `application/services/`, and the choice of adapter made in `main.py`. Tests inject a fake through `create_app(...)`.
 
 ## Before you finish (checklist)
 
