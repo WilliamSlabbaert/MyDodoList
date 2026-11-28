@@ -7,7 +7,39 @@
 	import { renderMarkdown } from '#lib/markdown.js';
 
 	// `local`: greeting and error notes shown in the UI but never sent to the model.
-	type Message = { id: number; from: 'user' | 'bot'; text: string; local?: boolean };
+	// `files`: attachments shown in the chat; not sent to the backend yet (only `text` is).
+	type Message = { id: number; from: 'user' | 'bot'; text: string; local?: boolean; files?: File[] };
+
+	const MAX_FILES = 5;
+	const MAX_FILE_MB = 10;
+	let pending = $state<File[]>([]); // attached to the next message
+	let fileError = $state('');
+	let filePicker: HTMLInputElement | undefined = $state();
+
+	const fileSize = (bytes: number) =>
+		bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+
+	function addFiles(list: FileList | null | undefined) {
+		fileError = '';
+		for (const f of list ?? []) {
+			if (pending.some((p) => p.name === f.name && p.size === f.size)) continue; // already attached
+			if (f.size > MAX_FILE_MB * 1024 * 1024) {
+				fileError = `“${f.name}” is larger than ${MAX_FILE_MB} MB.`;
+				continue;
+			}
+			if (pending.length >= MAX_FILES) {
+				fileError = `You can attach up to ${MAX_FILES} files per message.`;
+				break;
+			}
+			pending.push(f);
+		}
+		if (filePicker) filePicker.value = ''; // so picking the same file again still fires `change`
+	}
+
+	function removeFile(f: File) {
+		pending = pending.filter((p) => p !== f);
+		fileError = '';
+	}
 
 	let open = $state(false);
 	let draft = $state('');
@@ -43,9 +75,22 @@
 	async function send(e: SubmitEvent) {
 		e.preventDefault();
 		const text = draft.trim();
-		if (!text || typing) return;
-		messages.push({ id: nextId++, from: 'user', text });
+		const files = pending;
+		if ((!text && !files.length) || typing) return;
+		// A files-only message stays local: there's no text for the model and files aren't sent yet.
+		messages.push({ id: nextId++, from: 'user', text, files: files.length ? files : undefined, local: !text });
 		draft = '';
+		pending = [];
+		fileError = '';
+		scrollDown();
+		if (!text) {
+			messages.push({
+				id: nextId++, from: 'bot', local: true,
+				text: "Got your files. I can't read attachments yet, so ask me something in text."
+			});
+			scrollDown();
+			return;
+		}
 		typing = true;
 		scrollDown();
 		const answer = await reply();
@@ -69,7 +114,9 @@
 <div class="fixed right-4 bottom-4 z-30 flex flex-col items-end gap-3">
 	{#if open}
 		<section id="chat-panel" aria-label="Chat with Dodo" transition:fly={{ y: 8, duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 150 }}
-			class="sys-window flex h-[min(32rem,calc(100dvh-7rem))] w-[min(24rem,calc(100vw-2rem))] flex-col p-0">
+			class="sys-window flex h-[min(32rem,calc(100dvh-7rem))] w-[min(24rem,calc(100vw-2rem))] flex-col p-0"
+			ondragover={(e) => e.preventDefault()}
+			ondrop={(e) => { e.preventDefault(); addFiles(e.dataTransfer?.files); }}>
 			<header class="flex items-center gap-3 border-b border-(--sys-line) px-3 py-2">
 				<img src={logo} alt="" class="size-8 object-contain" />
 				<div class="flex-1">
@@ -90,7 +137,21 @@
 							<div class="sys-chat-bubble sys-chat-bubble--bot sys-markdown max-w-none">{@html renderMarkdown(m.text)}</div>
 						</div>
 					{:else}
-						<div class="sys-chat-bubble sys-chat-bubble--user">{m.text}</div>
+						<div class="sys-chat-bubble sys-chat-bubble--user whitespace-normal">
+							{#if m.text}<p class="whitespace-pre-wrap">{m.text}</p>{/if}
+							{#if m.files}
+								<ul class="flex flex-col gap-0.5 text-xs" class:mt-1={m.text} aria-label="Attached files">
+									{#each m.files as f (f)}
+										<li class="flex min-w-0 items-center gap-1">
+											<Icon name="file" class="size-3.5 shrink-0" />
+											<span class="truncate">{f.name}</span>
+											<span class="sys-muted shrink-0">{fileSize(f.size)}</span>
+										</li>
+									{/each}
+								</ul>
+								<p class="sys-muted mt-1 text-[11px]">Attachments aren't sent to Dodo yet.</p>
+							{/if}
+						</div>
 					{/if}
 				{/each}
 				{#if typing}
@@ -100,11 +161,39 @@
 				{/if}
 			</div>
 
-			<form class="flex gap-2 border-t border-(--sys-line) p-3" onsubmit={send}>
+			{#if pending.length || fileError}
+				<div class="flex flex-col gap-1 border-t border-(--sys-line) px-3 pt-2">
+					{#if pending.length}
+						<ul class="flex flex-wrap gap-1" aria-label="Files to attach">
+							{#each pending as f (f)}
+								<li class="flex max-w-full items-center gap-1 rounded border border-(--sys-line) bg-base-300 py-0.5 pr-0.5 pl-2 text-xs">
+									<Icon name="file" class="size-3.5 shrink-0" />
+									<span class="max-w-36 truncate" title={f.name}>{f.name}</span>
+									<span class="sys-muted shrink-0">{fileSize(f.size)}</span>
+									<button type="button" class="sys-btn sys-btn--ghost sys-btn--square min-h-5 min-w-5 p-0"
+										aria-label="Remove {f.name}" onclick={() => removeFile(f)}>
+										<Icon name="close" class="size-3" />
+									</button>
+								</li>
+							{/each}
+						</ul>
+					{/if}
+					{#if fileError}<p class="text-xs text-error" role="alert">{fileError}</p>{/if}
+				</div>
+			{/if}
+
+			<form class="flex gap-2 border-t border-(--sys-line) p-3" class:border-t-0={pending.length || fileError} onsubmit={send}>
+				<input bind:this={filePicker} type="file" multiple class="hidden" tabindex="-1" aria-hidden="true"
+					onchange={(e) => addFiles(e.currentTarget.files)} />
+				<button type="button" class="sys-btn sys-btn--ghost sys-btn--square min-h-9 min-w-9"
+					aria-label="Attach files (up to {MAX_FILES}, {MAX_FILE_MB} MB each)" title="Attach files"
+					disabled={pending.length >= MAX_FILES} onclick={() => filePicker?.click()}>
+					<Icon name="paperclip" class="size-4" />
+				</button>
 				<input bind:this={input} bind:value={draft} class="sys-input min-h-9 flex-1" placeholder="Type a message…"
 					aria-label="Message" maxlength="2000" autocomplete="off" />
 				<button class="sys-btn sys-btn--primary sys-btn--square min-h-9 min-w-9" aria-label="Send"
-					disabled={!draft.trim() || typing}>
+					disabled={(!draft.trim() && !pending.length) || typing}>
 					<Icon name="send" class="size-4" />
 				</button>
 			</form>
