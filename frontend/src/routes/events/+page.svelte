@@ -5,6 +5,7 @@
 	import DateInput from '#lib/DateInput.svelte';
 	import DateRangeFilter from '#lib/DateRangeFilter.svelte';
 	import Icon from '#lib/Icon.svelte';
+	import Modal from '#lib/Modal.svelte';
 	import {
 		addDays, DATE_RE, dmy, fmt, fmtDate, fromLocal, inRange, parseYmd, startOfWeek, toLocal, tzLabel,
 		userTimezone, ymd, type LocalEvent
@@ -52,7 +53,8 @@
 	let date = $state('');
 	let time = $state('');
 	let error = $state('');
-	let titleInput: HTMLInputElement | undefined = $state();
+	let adding = $state(false); // the "New event" popup
+	let addError = $state('');
 	const today = ymd(new Date());
 
 	const upcoming = $derived(local.filter((ev) => ev.date >= today).length);
@@ -72,11 +74,17 @@
 		return g;
 	});
 
+	function openAdd(day = '') {
+		title = time = addError = '';
+		date = day;
+		adding = true;
+	}
+
 	async function add(e: SubmitEvent) {
 		e.preventDefault();
 		if (!title.trim() || !date) return;
-		error = await act(events.create({ title: title.trim(), ...fromLocal(date, time || null) }));
-		if (!error) title = date = time = '';
+		addError = await act(events.create({ title: title.trim(), ...fromLocal(date, time || null) }));
+		if (!addError) adding = false;
 	}
 
 	const patch = async (ev: LocalEvent, changes: Partial<EventInput>) => (error = await act(events.update(ev.id, changes)));
@@ -89,32 +97,48 @@
 		else if (v !== ev.title) patch(ev, { title: v });
 	}
 
-	function pickDay(d: string) {
-		date = d;
-		titleInput?.focus();
-	}
+	// Clicking a day number in the calendar opens the popup with that date filled in.
+	const pickDay = (d: string) => openAdd(d);
 </script>
 
 <div class="mx-auto max-w-5xl space-y-6 p-4 lg:p-8">
-	<header>
-		<h1 class="sys-page-title">Events</h1>
-		<p class="sys-page-sub">
-			<span class="sys-mono">{data.events.length}</span> {data.events.length === 1 ? 'event' : 'events'} ·
-			<span class="sys-mono">{upcoming}</span> upcoming · times in {timezone}
-		</p>
+	<header class="flex flex-wrap items-end justify-between gap-3">
+		<div>
+			<h1 class="sys-page-title">Events</h1>
+			<p class="sys-page-sub">
+				<span class="sys-mono">{data.events.length}</span> {data.events.length === 1 ? 'event' : 'events'} ·
+				<span class="sys-mono">{upcoming}</span> upcoming · times in {timezone}
+			</p>
+		</div>
+		<button type="button" class="sys-btn sys-btn--primary" onclick={() => openAdd()}>
+			<Icon name="plus" class="size-4" />New event
+		</button>
 	</header>
 
-	<form class="sys-window" onsubmit={add}>
-		<h2 class="sys-title">New event</h2>
-		<div class="flex flex-wrap gap-3">
-			<input bind:this={titleInput} bind:value={title} class="sys-input min-w-48 flex-1" placeholder="New event…"
-				aria-label="Event title" required maxlength="500" />
-			<DateInput bind:value={date} label="Date" required class="w-44" />
-			<input type="time" bind:value={time} class="sys-input sys-mono w-36" aria-label="Time (optional, blank = all day)"
-				title="Time in {timezone} (optional — blank = all day)" />
-			<button class="sys-btn sys-btn--primary">Add event</button>
-		</div>
-	</form>
+	<Modal bind:open={adding} title="New event">
+		<form class="flex flex-col gap-4" onsubmit={add}>
+			<label class="flex flex-col gap-1">
+				<span class="sys-label">Title</span>
+				<input bind:value={title} class="sys-input" placeholder="What's happening?" required maxlength="500" />
+			</label>
+			<div class="flex flex-wrap gap-4">
+				<div class="flex flex-col gap-1">
+					<span class="sys-label">Date</span>
+					<DateInput bind:value={date} label="Date" required class="w-44" />
+				</div>
+				<label class="flex flex-col gap-1">
+					<span class="sys-label">Time (optional)</span>
+					<input type="time" bind:value={time} class="sys-input sys-mono w-36" title="Time in {timezone}" />
+				</label>
+			</div>
+			<p class="sys-muted -mt-2 text-xs">Leave the time empty for an all-day event. Times are in {timezone}.</p>
+			{#if addError}<p class="text-sm text-error" role="alert">{addError}</p>{/if}
+			<div class="flex justify-end gap-2">
+				<button type="button" class="sys-btn sys-btn--ghost" onclick={() => (adding = false)}>Cancel</button>
+				<button class="sys-btn sys-btn--primary">Add event</button>
+			</div>
+		</form>
+	</Modal>
 
 	{#if error}
 		<div role="alert" class="sys-alert sys-alert--error"><strong class="sys-label text-error">Error</strong>{error}</div>
@@ -177,7 +201,7 @@
 						<p class="sys-muted">Change the dates or clear the filter.</p>
 					{:else}
 						<p>No events yet.</p>
-						<p class="sys-muted">Add one above.</p>
+						<p class="sys-muted">Use <strong>New event</strong> above, or ask Dodo.</p>
 					{/if}
 				</div>
 			{/each}

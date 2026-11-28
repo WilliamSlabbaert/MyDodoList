@@ -31,10 +31,12 @@ export const tasks = resource<Task, { title: string; due: string | null }>('task
 export const events = resource<CalendarEvent, EventInput>('events');
 
 export type ChatTurn = { role: 'user' | 'assistant'; content: string };
+/** A change Dodo made while answering. `date` is YYYY-MM-DD; `time` is local HH:MM (null for tasks/all-day). */
+export type ChatAction = { type: 'task_created' | 'event_created'; title: string; date: string | null; time: string | null };
 
 // The browser's timezone decides what "today" means for Dodo and how it reads event times.
 export const chat = (messages: ChatTurn[]) =>
-	request<{ reply: string }>('chat', {
+	request<{ reply: string; actions: ChatAction[] }>('chat', {
 		method: 'POST',
 		body: JSON.stringify({ messages, timezone: userTimezone() })
 	});

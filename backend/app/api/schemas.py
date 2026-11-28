@@ -71,5 +71,15 @@ class ChatRequest(BaseModel):
         return value
 
 
+class ChatAction(BaseModel):
+    """A change Dodo made while answering (create-only)."""
+
+    type: Literal["task_created", "event_created"]
+    title: str
+    date: dt.date | None  # task due date, or the event's date in the user's timezone
+    time: str | None  # event start HH:MM in the user's timezone; None for tasks and all-day events
+
+
 class ChatResponse(BaseModel):
     reply: str
+    actions: list[ChatAction] = []

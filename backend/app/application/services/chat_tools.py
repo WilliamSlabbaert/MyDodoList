@@ -1,18 +1,33 @@
-"""Application layer: the read-only tools Dodo may call, and the fixed mapping from tool name to service.
+"""Application layer: the tools Dodo may call, and the fixed mapping from tool name to service.
 
-Data minimisation: the model can never read "everything". Task and event lists need an explicit date range
-(at most MAX_RANGE_DAYS) and are filtered and capped in the database; overall totals come from count_tasks,
-which returns numbers only. Unknown tools and bad arguments go back to the model as an error result.
+Reads are minimised: the model can never read "everything". Task and event lists need an explicit date range
+(at most MAX_RANGE_DAYS) and are filtered and capped in the database; counts return numbers only.
+Writes are create-only (no edit/complete/delete) and go through the same services and validation as the API;
+each one is reported back as an `action` so the UI can show it. Unknown tools and bad arguments go back to
+the model as an error result.
 """
 import datetime as dt
 import json
-from dataclasses import asdict
+import re
+from dataclasses import asdict, dataclass
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from app.application.errors import InvalidInputError
 from app.application.services.event_service import EventService, local_date
 from app.application.services.todo_service import TodoService
 from app.domain.llm import ToolCall, ToolSpec
+from app.domain.models import Event, Task
+
+WRITE_TOOLS = frozenset({"create_task", "create_event"})
+MAX_TITLE = 500  # same limit as the API's Title type
+_HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+@dataclass(frozen=True)
+class ToolResult:
+    content: str  # JSON text for the model
+    action: dict[str, Any] | None = None  # set when the tool changed data, reported to the UI
 
 MAX_RESULTS = 50  # rows per tool call
 MAX_RANGE_DAYS = 31  # longest date range a single call may cover
@@ -71,7 +86,55 @@ SPECS = [
         ),
         parameters={"type": "object", "properties": _COUNT_RANGE, "additionalProperties": False},
     ),
+    ToolSpec(
+        name="create_task",
+        description=(
+            "Add a new task to the user's list. Only use when the user asks to add a task. "
+            "Returns the created task."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": f"Short task title, at most {MAX_TITLE} characters."},
+                "due": {"type": "string", "description": "Optional due date, YYYY-MM-DD."},
+            },
+            "required": ["title"],
+            "additionalProperties": False,
+        },
+    ),
+    ToolSpec(
+        name="create_event",
+        description=(
+            "Add a new calendar event. Only use when the user asks to add an event and you know its date. "
+            "Leave 'time' out for an all-day event. Returns the created event."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": f"Short event title, at most {MAX_TITLE} characters."},
+                "date": {"type": "string", "description": "Event date, YYYY-MM-DD."},
+                "time": {"type": "string", "description": "Optional start time, 24-hour HH:MM in the user's timezone."},
+            },
+            "required": ["title", "date"],
+            "additionalProperties": False,
+        },
+    ),
 ]
+
+
+def _check_args(args: dict[str, Any], allowed: set[str]) -> None:
+    unknown = set(args) - allowed
+    if unknown:
+        raise ValueError(f"unknown argument(s): {', '.join(sorted(unknown))}")
+
+
+def _title(args: dict[str, Any]) -> str:
+    title = args.get("title")
+    if not isinstance(title, str) or not title.strip():
+        raise ValueError("'title' is required")
+    if len(title.strip()) > MAX_TITLE:
+        raise ValueError(f"'title' can be at most {MAX_TITLE} characters")
+    return title.strip()
 
 
 def _range(args: dict[str, Any], allowed: set[str]) -> tuple[dt.date, dt.date]:
@@ -113,23 +176,28 @@ class ChatTools:
         self.todos = todos
         self.events = events
 
-    def run(self, call: ToolCall, tz: ZoneInfo) -> str:
-        """Execute one tool call for a user in `tz`; always returns JSON text for the model (results or an error)."""
+    def run(self, call: ToolCall, tz: ZoneInfo) -> ToolResult:
+        """Execute one tool call for a user in `tz`. Always returns JSON for the model (results or an error);
+        write tools also return the action they performed."""
         handlers = {
             "list_tasks": self._list_tasks,
             "list_events": self._list_events,
             "count_tasks": self._count_tasks,
             "count_events": self._count_events,
+            "create_task": self._create_task,
+            "create_event": self._create_event,
         }
         handler = handlers.get(call.name)
         if handler is None:
-            return json.dumps({"error": f"unknown tool {call.name!r}"})
+            return ToolResult(json.dumps({"error": f"unknown tool {call.name!r}"}))
         if call.arguments is None:
-            return json.dumps({"error": "arguments were not valid JSON"})
+            return ToolResult(json.dumps({"error": "arguments were not valid JSON"}))
         try:
-            return json.dumps(handler(call.arguments, tz))
-        except (ValueError, TypeError) as exc:
-            return json.dumps({"error": f"invalid arguments: {exc}"})
+            out = handler(call.arguments, tz)
+        except (ValueError, TypeError, InvalidInputError) as exc:
+            return ToolResult(json.dumps({"error": f"invalid arguments: {exc}"}))
+        payload, action = out if isinstance(out, tuple) else (out, None)
+        return ToolResult(json.dumps(payload), action)
 
     def _list_tasks(self, args: dict[str, Any], _tz: ZoneInfo) -> dict[str, Any]:
         start, end = _range(args, {"from", "to", "status"})
@@ -165,3 +233,29 @@ class ChatTools:
     def _count_events(self, args: dict[str, Any], tz: ZoneInfo) -> dict[str, Any]:
         start, end = _optional_range(args)
         return {"scope": _scope(start, end), **asdict(self.events.counts(tz, start, end))}
+
+    # --- write tools: create only, through the services (same validation as the API) ---
+
+    def _create_task(self, args: dict[str, Any], _tz: ZoneInfo) -> tuple[dict[str, Any], dict[str, Any]]:
+        _check_args(args, {"title", "due"})
+        due = dt.date.fromisoformat(args["due"]) if args.get("due") else None
+        task = self.todos.create(Task(id=None, title=_title(args), due=due))
+        created = {"title": task.title, "due": due.isoformat() if due else None}
+        return {"created_task": created}, {"type": "task_created", "title": task.title, "date": created["due"], "time": None}
+
+    def _create_event(self, args: dict[str, Any], tz: ZoneInfo) -> tuple[dict[str, Any], dict[str, Any]]:
+        _check_args(args, {"title", "date", "time"})
+        title = _title(args)
+        if not args.get("date"):
+            raise ValueError("'date' is required")
+        day = dt.date.fromisoformat(args["date"])
+        time = args.get("time") or None
+        if time is not None and not _HHMM.match(time):
+            raise ValueError("'time' must be 24-hour HH:MM")
+        if time:  # the user's local wall-clock time; the service stores it as UTC
+            starts_at = dt.datetime.combine(day, dt.time.fromisoformat(time), tzinfo=tz)
+        else:  # all-day events are stored at 00:00 UTC of their date
+            starts_at = dt.datetime.combine(day, dt.time(0), tzinfo=dt.UTC)
+        event = self.events.create(Event(id=None, title=title, starts_at=starts_at, all_day=time is None))
+        created = {"title": event.title, "date": day.isoformat(), "time": time}
+        return {"created_event": created}, {"type": "event_created", **created}

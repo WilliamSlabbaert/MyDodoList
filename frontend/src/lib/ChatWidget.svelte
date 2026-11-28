@@ -3,12 +3,22 @@
 	import { fly } from 'svelte/transition';
 	import logo from '#lib/assets/dodo-logo.png';
 	import Icon from '#lib/Icon.svelte';
-	import { chat, type ChatTurn } from '#lib/api.js';
+	import { invalidateAll } from '$app/navigation';
+	import { chat, type ChatAction, type ChatTurn } from '#lib/api.js';
+	import { dmy } from '#lib/dates.js';
 	import { renderMarkdown } from '#lib/markdown.js';
 
 	// `local`: greeting and error notes shown in the UI but never sent to the model.
 	// `files`: attachments shown in the chat; not sent to the backend yet (only `text` is).
-	type Message = { id: number; from: 'user' | 'bot'; text: string; local?: boolean; files?: File[] };
+	// `actions`: tasks/events Dodo created while answering, listed under its reply.
+	type Message = {
+		id: number; from: 'user' | 'bot'; text: string; local?: boolean; files?: File[]; actions?: ChatAction[];
+	};
+
+	const actionLabel = (a: ChatAction) =>
+		`Added ${a.type === 'task_created' ? 'task' : 'event'} “${a.title}”` +
+		(a.date ? ` · ${a.type === 'task_created' ? 'due ' : ''}${dmy(a.date)}` : '') +
+		(a.type === 'event_created' ? (a.time ? ` ${a.time}` : ' (all day)') : '');
 
 	const MAX_FILES = 5;
 	const MAX_FILE_MB = 10;
@@ -60,8 +70,9 @@
 			.slice(-50);
 		if (history[0]?.role === 'assistant') history = history.slice(1); // conversations must start with the user
 		try {
-			const { reply } = await chat(history);
-			return { id: nextId++, from: 'bot', text: reply };
+			const { reply, actions } = await chat(history);
+			if (actions.length) await invalidateAll(); // Dodo added something: refresh the page's lists
+			return { id: nextId++, from: 'bot', text: reply, actions };
 		} catch (e) {
 			return { id: nextId++, from: 'bot', text: e instanceof Error ? e.message : String(e), local: true };
 		}
@@ -135,6 +146,16 @@
 							<p class="sys-muted mb-1 text-xs">Dodo</p>
 							<!-- Safe: renderMarkdown escapes raw HTML (see lib/markdown.ts). User messages stay plain text. -->
 							<div class="sys-chat-bubble sys-chat-bubble--bot sys-markdown max-w-none">{@html renderMarkdown(m.text)}</div>
+							{#if m.actions?.length}
+								<ul class="mt-1 flex flex-col gap-0.5" aria-label="Changes Dodo made">
+									{#each m.actions as a, i (i)}
+										<li class="flex items-start gap-1 text-xs text-success">
+											<Icon name={a.type === 'task_created' ? 'tasks' : 'events'} class="mt-px size-3.5 shrink-0" />
+											<span>{actionLabel(a)}</span>
+										</li>
+									{/each}
+								</ul>
+							{/if}
 						</div>
 					{:else}
 						<div class="sys-chat-bubble sys-chat-bubble--user whitespace-normal">

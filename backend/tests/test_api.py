@@ -98,7 +98,7 @@ def test_chat_prepends_system_prompt(make_client):
     llm = FakeLLM()
     c = make_client(llm=llm)
     r = c.post("/api/chat", json={"messages": [{"role": "user", "content": "  hello "}]})
-    assert r.json() == {"reply": "pong"}
+    assert r.json() == {"reply": "pong", "actions": []}
     sent = llm.calls[0]
     assert sent[0].role == "system" and "Dodo" in sent[0].content
     assert (sent[1].role, sent[1].content) == ("user", "hello")
@@ -159,9 +159,9 @@ def test_chat_tool_loop_reads_only_what_was_asked(make_client):
     _seed(c, today)
 
     r = _ask(c, "Give me today's events")
-    assert r.json() == {"reply": "You have Standup at 09:30."}
+    assert r.json() == {"reply": "You have Standup at 09:30.", "actions": []}
     assert len(llm.calls) == 2  # one tool round, then the answer
-    assert {t.name for t in llm.tools_seen[0]} == {"list_tasks", "list_events", "count_tasks", "count_events"}
+    assert {t.name for t in llm.tools_seen[0]} == {"list_tasks", "list_events", "count_tasks", "count_events", "create_task", "create_event"}
     assert f"Today is {today:%A %d/%m/%Y}" in llm.calls[0][0].content  # model gets the date, not the data
 
     second = llm.calls[1]
@@ -368,3 +368,67 @@ def test_bad_limit_settings_fail_at_startup(monkeypatch):
         monkeypatch.setenv("LLM_MAX_TOKENS", bad)
         with pytest.raises(RuntimeError, match="LLM_MAX_TOKENS"):
             default_llm()
+
+
+def test_chat_creates_task_and_events(make_client):
+    llm = FakeLLM(
+        [
+            ToolCall("t", "create_task", {"title": "  Buy milk ", "due": "2026-12-05"}),
+            ToolCall("e", "create_event", {"title": "Dentist", "date": "2026-12-03", "time": "14:30"}),
+            ToolCall("a", "create_event", {"title": "Holiday", "date": "2026-12-08"}),  # no time -> all day
+        ],
+        "Added them.",
+    )
+    c = make_client(llm=llm)
+    r = _ask(c, "Add milk for Saturday, dentist Thursday 14:30 and a holiday on the 8th", timezone="Europe/Brussels")
+    assert r.json() == {
+        "reply": "Added them.",
+        "actions": [
+            {"type": "task_created", "title": "Buy milk", "date": "2026-12-05", "time": None},
+            {"type": "event_created", "title": "Dentist", "date": "2026-12-03", "time": "14:30"},
+            {"type": "event_created", "title": "Holiday", "date": "2026-12-08", "time": None},
+        ],
+    }
+    # Really stored, through the same services as the API: 14:30 Brussels (UTC+1) = 13:30 UTC.
+    assert [(t["title"], t["due"]) for t in c.get("/api/tasks").json()] == [("Buy milk", "2026-12-05")]
+    events = {e["title"]: e for e in c.get("/api/events").json()}
+    assert _utc(events["Dentist"]["starts_at"]) == dt.datetime(2026, 12, 3, 13, 30, tzinfo=dt.UTC)
+    assert events["Dentist"]["all_day"] is False
+    assert _utc(events["Holiday"]["starts_at"]) == dt.datetime(2026, 12, 8, tzinfo=dt.UTC) and events["Holiday"]["all_day"]
+    results = {m.tool_call_id: json.loads(m.content) for m in llm.calls[1] if m.role == "tool"}
+    assert results["e"] == {"created_event": {"title": "Dentist", "date": "2026-12-03", "time": "14:30"}}
+
+
+def test_chat_create_validation(make_client):
+    llm = FakeLLM(
+        [
+            ToolCall("a", "create_task", {"title": "   "}),
+            ToolCall("b", "create_task", {"title": "x" * 501}),
+            ToolCall("c", "create_task", {"title": "ok", "due": "2026-13-01"}),
+            ToolCall("d", "create_task", {"title": "ok", "done": True}),  # can't create completed tasks
+            ToolCall("e", "create_event", {"title": "No date"}),
+            ToolCall("f", "create_event", {"title": "Bad time", "date": "2026-12-03", "time": "25:00"}),
+            ToolCall("g", "create_event", {"title": "Bad time", "date": "2026-12-03", "time": "2pm"}),
+        ],
+        "ok",
+    )
+    c = make_client(llm=llm)
+    r = _ask(c, "add stuff")
+    assert r.json()["actions"] == []  # nothing was created
+    results = {m.tool_call_id: json.loads(m.content)["error"] for m in llm.calls[1] if m.role == "tool"}
+    assert "'title' is required" in results["a"] and "at most 500" in results["b"]
+    assert "invalid arguments" in results["c"] and "unknown argument" in results["d"]
+    assert "'date' is required" in results["e"]
+    assert "HH:MM" in results["f"] and "HH:MM" in results["g"]
+    assert c.get("/api/tasks").json() == [] and c.get("/api/events").json() == []
+
+
+def test_chat_write_cap_per_message(make_client):
+    calls = [ToolCall(f"c{i}", "create_task", {"title": f"Task {i}"}) for i in range(7)]
+    llm = FakeLLM(calls, "done")
+    c = make_client(llm=llm)
+    r = _ask(c, "add seven tasks")
+    assert len(r.json()["actions"]) == 5  # MAX_WRITES_PER_MESSAGE
+    assert len(c.get("/api/tasks").json()) == 5
+    errors = [json.loads(m.content) for m in llm.calls[1] if m.role == "tool" and "error" in m.content]
+    assert len(errors) == 2 and "at most 5 additions" in errors[0]["error"]

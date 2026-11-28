@@ -4,12 +4,15 @@
 	import DateInput from '#lib/DateInput.svelte';
 	import DateRangeFilter from '#lib/DateRangeFilter.svelte';
 	import Icon from '#lib/Icon.svelte';
+	import Modal from '#lib/Modal.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 	let title = $state('');
 	let due = $state('');
 	let error = $state('');
+	let adding = $state(false); // the "New task" popup
+	let addError = $state('');
 	const today = ymd(new Date());
 
 	const open = $derived(data.tasks.filter((t) => !t.done));
@@ -24,11 +27,16 @@
 	const openShown = $derived(open.filter((t) => inRange(t.due, from, to)));
 	const doneShown = $derived(done.filter((t) => inRange(t.due, from, to)));
 
+	function openAdd() {
+		title = due = addError = '';
+		adding = true;
+	}
+
 	async function add(e: SubmitEvent) {
 		e.preventDefault();
 		if (!title.trim()) return;
-		error = await act(tasks.create({ title: title.trim(), due: due || null }));
-		if (!error) title = due = '';
+		addError = await act(tasks.create({ title: title.trim(), due: due || null }));
+		if (!addError) adding = false;
 	}
 
 	const patch = async (t: Task, changes: Partial<Omit<Task, 'id'>>) => (error = await act(tasks.update(t.id, changes)));
@@ -65,11 +73,16 @@
 {/snippet}
 
 <div class="mx-auto max-w-5xl space-y-6 p-4 lg:p-8">
-	<header>
-		<h1 class="sys-page-title">Tasks</h1>
-		<p class="sys-page-sub">
-			{open.length} open{#if overdueCount}, {overdueCount} overdue{/if} · {done.length} done
-		</p>
+	<header class="flex flex-wrap items-end justify-between gap-3">
+		<div>
+			<h1 class="sys-page-title">Tasks</h1>
+			<p class="sys-page-sub">
+				{open.length} open{#if overdueCount}, {overdueCount} overdue{/if} · {done.length} done
+			</p>
+		</div>
+		<button type="button" class="sys-btn sys-btn--primary" onclick={openAdd}>
+			<Icon name="plus" class="size-4" />New task
+		</button>
 	</header>
 
 	<section class="sys-window sys-window--plain flex flex-wrap items-center gap-x-8 gap-y-3" aria-label="Task progress">
@@ -86,15 +99,23 @@
 		</div>
 	</section>
 
-	<form class="sys-window" onsubmit={add}>
-		<h2 class="sys-title">New task</h2>
-		<div class="flex flex-wrap gap-3">
-			<input class="sys-input min-w-0 flex-1 basis-60" bind:value={title} placeholder="What needs doing?"
-				required maxlength="500" aria-label="New task title" />
-			<DateInput bind:value={due} label="Due date (optional)" class="w-44" />
-			<button class="sys-btn sys-btn--primary">Add task</button>
-		</div>
-	</form>
+	<Modal bind:open={adding} title="New task">
+		<form class="flex flex-col gap-4" onsubmit={add}>
+			<label class="flex flex-col gap-1">
+				<span class="sys-label">Title</span>
+				<input class="sys-input" bind:value={title} placeholder="What needs doing?" required maxlength="500" />
+			</label>
+			<div class="flex flex-col gap-1">
+				<span class="sys-label">Due date (optional)</span>
+				<DateInput bind:value={due} label="Due date (optional)" class="w-44" />
+			</div>
+			{#if addError}<p class="text-sm text-error" role="alert">{addError}</p>{/if}
+			<div class="flex justify-end gap-2">
+				<button type="button" class="sys-btn sys-btn--ghost" onclick={() => (adding = false)}>Cancel</button>
+				<button class="sys-btn sys-btn--primary">Add task</button>
+			</div>
+		</form>
+	</Modal>
 
 	{#if error}
 		<div role="alert" class="sys-alert sys-alert--error"><strong class="sys-label text-error">Error</strong>{error}</div>
@@ -103,7 +124,7 @@
 	{#if data.tasks.length === 0}
 		<section class="sys-window sys-window--plain py-10 text-center">
 			<p class="font-medium">No tasks yet.</p>
-			<p class="sys-muted">Add your first task above.</p>
+			<p class="sys-muted">Use <strong>New task</strong> above, or ask Dodo.</p>
 		</section>
 	{:else}
 		<DateRangeFilter bind:from bind:to />

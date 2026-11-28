@@ -20,5 +20,5 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 
 @router.post("", response_model=ChatResponse, dependencies=[Depends(chat_rate_limit)])
 def send_chat(body: ChatRequest, svc: Service):
-    reply = svc.reply([ChatMessage(m.role, m.content) for m in body.messages], ZoneInfo(body.timezone))
-    return ChatResponse(reply=reply)
+    result = svc.reply([ChatMessage(m.role, m.content) for m in body.messages], ZoneInfo(body.timezone))
+    return ChatResponse(reply=result.reply, actions=result.actions)
