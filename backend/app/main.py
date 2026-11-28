@@ -1,5 +1,4 @@
 """Composition root: wires infrastructure -> services -> API. Run from backend/: uvicorn app.main:app --reload"""
-import logging
 import os
 from pathlib import Path
 
@@ -16,7 +15,6 @@ from app.infrastructure.litellm_client import LiteLLMClient
 from app.infrastructure.sqlite import Database, SqliteEventRepository, SqliteTaskRepository
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-log = logging.getLogger(__name__)
 
 OFFLINE_REPLY = "I'm not connected to an AI provider yet. This reply comes from the backend's offline mock."
 
