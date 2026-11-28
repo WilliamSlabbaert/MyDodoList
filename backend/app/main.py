@@ -28,21 +28,17 @@ load_dotenv(BACKEND_DIR / ".env")
 OFFLINE_REPLY = "I'm not connected to an AI provider yet. This reply comes from the backend's offline mock."
 
 
-DEFAULT_ANTHROPIC_MODEL = "anthropic/claude-opus-5-5"
-
-
 def default_llm() -> LLMClient:
-    """Pick the chat model from config.
+    """The chat model comes only from LLM_MODEL in backend/.env; empty = offline mock (no provider contacted).
 
-    - ANTHROPIC_API_KEY set, LLM_MODEL empty -> Claude Opus 5.5 with that key
-    - LLM_MODEL set -> that LiteLLM model; anthropic/* models get ANTHROPIC_API_KEY passed explicitly
-    - neither -> offline mock (no provider contacted)
+    Claude models ("claude-..." or "anthropic/claude-...") get ANTHROPIC_API_KEY passed explicitly;
+    that key is never sent to another provider.
     """
-    anthropic_key = os.environ.get("ANTHROPIC_API_KEY") or None
-    model = os.environ.get("LLM_MODEL") or (DEFAULT_ANTHROPIC_MODEL if anthropic_key else None)
-    if model:
-        return LiteLLMClient(model, api_key=anthropic_key if model.startswith("anthropic/") else None)
-    return LiteLLMClient("openai/dodo-offline-mock", mock_response=OFFLINE_REPLY)
+    model = os.environ.get("LLM_MODEL")
+    if not model:
+        return LiteLLMClient("openai/dodo-offline-mock", mock_response=OFFLINE_REPLY)
+    is_claude = model.startswith(("anthropic/", "claude"))
+    return LiteLLMClient(model, api_key=os.environ.get("ANTHROPIC_API_KEY") if is_claude else None)
 
 
 def database_url() -> str:
@@ -63,7 +59,7 @@ def create_app(db_url: str | None = None, db_schema: str = "public", llm: LLMCli
     app = FastAPI(title="MyDodoList", lifespan=lifespan)
     app.state.todo_service = TodoService(PostgresTaskRepository(db))
     app.state.event_service = EventService(PostgresEventRepository(db))
-    app.state.chat_service = ChatService(llm or default_llm())
+    app.state.chat_service = ChatService(llm or default_llm(), app.state.todo_service, app.state.event_service)
 
     @app.exception_handler(NotFoundError)
     def not_found(_: Request, exc: NotFoundError):
