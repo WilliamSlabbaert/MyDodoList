@@ -22,13 +22,19 @@ _RANGE = {
     "to": {"type": "string", "description": f"Last day, YYYY-MM-DD (inclusive), at most {MAX_RANGE_DAYS} days after 'from'."},
 }
 
+# Counts expose numbers only, so their range is optional and has no length limit; give both dates or neither.
+_COUNT_RANGE = {
+    "from": {"type": "string", "description": "Optional first day, YYYY-MM-DD (inclusive). Use together with 'to'."},
+    "to": {"type": "string", "description": "Optional last day, YYYY-MM-DD (inclusive). Use together with 'from'."},
+}
+
 SPECS = [
     ToolSpec(
         name="list_tasks",
         description=(
             f"Read the user's tasks due between 'from' and 'to' (inclusive, at most {MAX_RANGE_DAYS} days). "
             "Tasks without a due date are never included. Ask for the smallest range that answers the question. "
-            "For overall totals use count_tasks instead."
+            "For how-many questions use count_tasks instead."
         ),
         parameters={
             "type": "object",
@@ -51,8 +57,19 @@ SPECS = [
     ),
     ToolSpec(
         name="count_tasks",
-        description="Count all of the user's tasks: total, completed and open (unfinished). Returns numbers only.",
-        parameters={"type": "object", "properties": {}, "additionalProperties": False},
+        description=(
+            "Count the user's tasks: total, completed and open (unfinished). Numbers only. With 'from' and 'to', "
+            "counts tasks due in that range (inclusive; undated tasks excluded); without them, counts all tasks."
+        ),
+        parameters={"type": "object", "properties": _COUNT_RANGE, "additionalProperties": False},
+    ),
+    ToolSpec(
+        name="count_events",
+        description=(
+            "Count the user's events: total, past (already happened) and upcoming. Numbers only. With 'from' and "
+            "'to', counts events on those dates (inclusive, user's timezone); without them, counts all events."
+        ),
+        parameters={"type": "object", "properties": _COUNT_RANGE, "additionalProperties": False},
     ),
 ]
 
@@ -71,6 +88,24 @@ def _range(args: dict[str, Any], allowed: set[str]) -> tuple[dt.date, dt.date]:
     return start, end
 
 
+def _optional_range(args: dict[str, Any]) -> tuple[dt.date | None, dt.date | None]:
+    unknown = set(args) - {"from", "to"}
+    if unknown:
+        raise ValueError(f"unknown argument(s): {', '.join(sorted(unknown))}")
+    if bool(args.get("from")) != bool(args.get("to")):
+        raise ValueError("give both 'from' and 'to', or neither")
+    if not args.get("from"):
+        return None, None
+    start, end = dt.date.fromisoformat(args["from"]), dt.date.fromisoformat(args["to"])
+    if start > end:
+        raise ValueError("'from' must not be after 'to'")
+    return start, end
+
+
+def _scope(start: dt.date | None, end: dt.date | None) -> dict[str, str] | str:
+    return {"from": start.isoformat(), "to": end.isoformat()} if start and end else "all"
+
+
 class ChatTools:
     specs = SPECS
 
@@ -80,7 +115,12 @@ class ChatTools:
 
     def run(self, call: ToolCall, tz: ZoneInfo) -> str:
         """Execute one tool call for a user in `tz`; always returns JSON text for the model (results or an error)."""
-        handlers = {"list_tasks": self._list_tasks, "list_events": self._list_events, "count_tasks": self._count_tasks}
+        handlers = {
+            "list_tasks": self._list_tasks,
+            "list_events": self._list_events,
+            "count_tasks": self._count_tasks,
+            "count_events": self._count_events,
+        }
         handler = handlers.get(call.name)
         if handler is None:
             return json.dumps({"error": f"unknown tool {call.name!r}"})
@@ -119,6 +159,9 @@ class ChatTools:
         }
 
     def _count_tasks(self, args: dict[str, Any], _tz: ZoneInfo) -> dict[str, Any]:
-        if args:
-            raise ValueError("count_tasks takes no arguments")
-        return asdict(self.todos.counts())
+        start, end = _optional_range(args)
+        return {"scope": _scope(start, end), **asdict(self.todos.counts(start, end))}
+
+    def _count_events(self, args: dict[str, Any], tz: ZoneInfo) -> dict[str, Any]:
+        start, end = _optional_range(args)
+        return {"scope": _scope(start, end), **asdict(self.events.counts(tz, start, end))}

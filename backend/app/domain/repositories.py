@@ -2,9 +2,12 @@
 import datetime as dt
 from typing import Protocol, TypeVar
 
-from app.domain.models import Event, Task, TaskCounts
+from app.domain.models import Event, EventCounts, Task, TaskCounts
 
 T = TypeVar("T")
+
+# A half-open UTC window [start, end).
+Window = tuple[dt.datetime, dt.datetime]
 
 
 class Repository(Protocol[T]):
@@ -22,12 +25,17 @@ class TaskRepository(Repository[Task], Protocol):
         """Tasks due in [start, end], optionally only done/open ones, at most `limit` rows."""
         ...
 
-    def counts(self) -> TaskCounts: ...
+    def counts(self, due_between: tuple[dt.date, dt.date] | None) -> TaskCounts:
+        """Counts over all tasks, or only those due in the inclusive date range."""
+        ...
 
 
 class EventRepository(Repository[Event], Protocol):
-    def list_starting_between(
-        self, timed: tuple[dt.datetime, dt.datetime], all_day: tuple[dt.datetime, dt.datetime], limit: int
-    ) -> list[Event]:
-        """Timed events starting in [timed) plus all-day events in [all_day) (UTC, end exclusive), at most `limit`."""
+    def list_starting_between(self, timed: Window, all_day: Window, limit: int) -> list[Event]:
+        """Timed events starting in `timed` plus all-day events in `all_day`, at most `limit`."""
+        ...
+
+    def counts(self, windows: tuple[Window, Window] | None, now: dt.datetime, today_all_day: dt.datetime) -> EventCounts:
+        """Counts over all events, or only those in (timed, all_day) windows. A timed event is past when it started
+        before `now`; an all-day event when its date is before `today_all_day` (00:00 UTC of the viewer's today)."""
         ...

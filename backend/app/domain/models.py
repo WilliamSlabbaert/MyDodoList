@@ -18,6 +18,15 @@ class TaskCounts:
     open: int
 
 
+@dataclass(frozen=True)
+class EventCounts:
+    """Events have no done flag: 'past' = already happened, 'upcoming' = still ahead."""
+
+    total: int
+    past: int
+    upcoming: int
+
+
 @dataclass
 class Event:
     id: int | None

@@ -161,7 +161,7 @@ def test_chat_tool_loop_reads_only_what_was_asked(make_client):
     r = _ask(c, "Give me today's events")
     assert r.json() == {"reply": "You have Standup at 09:30."}
     assert len(llm.calls) == 2  # one tool round, then the answer
-    assert {t.name for t in llm.tools_seen[0]} == {"list_tasks", "list_events", "count_tasks"}
+    assert {t.name for t in llm.tools_seen[0]} == {"list_tasks", "list_events", "count_tasks", "count_events"}
     assert f"Today is {today:%A %d/%m/%Y}" in llm.calls[0][0].content  # model gets the date, not the data
 
     second = llm.calls[1]
@@ -206,7 +206,7 @@ def test_chat_tools_filters_and_errors(make_client):
             ToolCall("i", "list_tasks", {"from": str(today), "to": far}),  # range too long
             ToolCall("j", "list_events", {"from": str(today), "to": far}),
             ToolCall("k", "count_tasks", {}),
-            ToolCall("l", "count_tasks", {"from": str(today)}),
+            ToolCall("l", "count_tasks", {"from": str(today)}),  # only one bound
         ],
         "done",
     )
@@ -223,8 +223,42 @@ def test_chat_tools_filters_and_errors(make_client):
     assert "not valid JSON" in results["f"]["error"]
     assert "both required" in results["g"]["error"] and "both required" in results["h"]["error"]
     assert "at most 31 days" in results["i"]["error"] and "at most 31 days" in results["j"]["error"]
-    assert results["k"] == {"total": 4, "completed": 1, "open": 3}  # counts include undated tasks, no titles
-    assert "no arguments" in results["l"]["error"]
+    assert results["k"] == {"scope": "all", "total": 4, "completed": 1, "open": 3}  # incl. undated, no titles
+    assert "both 'from' and 'to', or neither" in results["l"]["error"]
+
+
+def test_chat_count_tools_with_and_without_range(make_client):
+    today = dt.datetime.now(dt.UTC).date()
+    week_ago, in_a_week = str(today - dt.timedelta(days=7)), str(today + dt.timedelta(days=7))
+    long_ago, far_ahead = str(today - dt.timedelta(days=400)), str(today + dt.timedelta(days=400))
+    llm = FakeLLM(
+        [
+            ToolCall("t_all", "count_tasks", {}),
+            ToolCall("t_week", "count_tasks", {"from": week_ago, "to": str(today)}),
+            ToolCall("t_long", "count_tasks", {"from": long_ago, "to": far_ahead}),  # counts have no 31-day limit
+            ToolCall("e_all", "count_events", {}),
+            ToolCall("e_next", "count_events", {"from": str(today + dt.timedelta(days=1)), "to": in_a_week}),
+            ToolCall("e_bad", "count_events", {"to": in_a_week}),
+        ],
+        "ok",
+    )
+    c = make_client(llm=llm)
+    _seed(c, today)  # tasks: Pay rent (today), Old thing (-2d), Someday idea (undated), Already done (today, done)
+    yesterday, tomorrow = today - dt.timedelta(days=1), today + dt.timedelta(days=1)
+    c.post("/api/events", json={"title": "Yesterday call", "starts_at": f"{yesterday}T12:00:00Z"})
+    c.post("/api/events", json={"title": "Tomorrow call", "starts_at": f"{tomorrow}T12:00:00Z"})
+    c.post("/api/events", json={"title": "Past holiday", "starts_at": f"{yesterday}T00:00:00Z", "all_day": True})
+    # plus from _seed: Standup today 09:30Z, Far away trip all-day in 40 days
+    _ask(c, "How many?")
+    r = {m.tool_call_id: json.loads(m.content) for m in llm.calls[1] if m.role == "tool"}
+
+    assert r["t_all"] == {"scope": "all", "total": 4, "completed": 1, "open": 3}
+    assert r["t_week"] == {"scope": {"from": week_ago, "to": str(today)}, "total": 3, "completed": 1, "open": 2}
+    assert r["t_long"]["total"] == 3  # undated tasks never match a range
+    assert r["e_all"]["total"] == 5 and r["e_all"]["past"] >= 2  # yesterday's call + holiday (+ Standup if 09:30Z passed)
+    assert r["e_all"]["past"] + r["e_all"]["upcoming"] == 5
+    assert r["e_next"] == {"scope": {"from": str(tomorrow), "to": in_a_week}, "total": 1, "past": 0, "upcoming": 1}
+    assert "both 'from' and 'to', or neither" in r["e_bad"]["error"]
 
 
 def test_chat_tool_results_are_capped(make_client, monkeypatch):
@@ -255,3 +289,24 @@ def test_chat_stops_after_too_many_tool_rounds(make_client):
     r = c.post("/api/chat", json={"messages": [{"role": "user", "content": "loop forever"}]})
     assert r.status_code == 200 and "couldn't work that out" in r.json()["reply"]
     assert len(llm.calls) == 5  # MAX_TOOL_ROUNDS
+
+
+def test_event_counts_past_vs_upcoming_boundaries(make_client):
+    """Fixed 'now' in Brussels (UTC+1): 2026-12-03 10:00 local = 09:00Z."""
+    from zoneinfo import ZoneInfo
+
+    c = make_client()
+    for title, starts_at, all_day in [
+        ("Earlier today", "2026-12-03T08:59:00Z", False),  # started 1 min before now -> past
+        ("Later today", "2026-12-03T09:01:00Z", False),  # starts 1 min after now -> upcoming
+        ("All-day today", "2026-12-03T00:00:00Z", True),  # today's all-day event is still upcoming
+        ("All-day yesterday", "2026-12-02T00:00:00Z", True),  # -> past
+        ("Next week", "2026-12-10T09:00:00Z", False),  # outside the range below
+    ]:
+        c.post("/api/events", json={"title": title, "starts_at": starts_at, "all_day": all_day})
+    svc, now, tz = c.app.state.event_service, dt.datetime(2026, 12, 3, 9, 0, tzinfo=dt.UTC), ZoneInfo("Europe/Brussels")
+
+    everything = svc.counts(tz, now=now)
+    assert (everything.total, everything.past, everything.upcoming) == (5, 2, 3)
+    this_week = svc.counts(tz, dt.date(2026, 12, 2), dt.date(2026, 12, 3), now=now)
+    assert (this_week.total, this_week.past, this_week.upcoming) == (4, 2, 2)

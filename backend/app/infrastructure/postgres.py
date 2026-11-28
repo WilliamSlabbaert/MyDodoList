@@ -11,7 +11,8 @@ from typing import Any
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
-from app.domain.models import Event, Task, TaskCounts
+from app.domain.models import Event, EventCounts, Task, TaskCounts
+from app.domain.repositories import Window
 
 _IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 
@@ -94,8 +95,11 @@ class PostgresTaskRepository:
         )
         return [Task(**r) for r in rows]
 
-    def counts(self) -> TaskCounts:
-        row = self.db.query(f"SELECT count(*) AS total, count(*) FILTER (WHERE done) AS completed FROM {self.t}")[0]
+    def counts(self, due_between: tuple[dt.date, dt.date] | None) -> TaskCounts:
+        where, params = ("WHERE due BETWEEN %s AND %s", due_between) if due_between else ("", ())
+        row = self.db.query(
+            f"SELECT count(*) AS total, count(*) FILTER (WHERE done) AS completed FROM {self.t} {where}", params
+        )[0]
         return TaskCounts(total=row["total"], completed=row["completed"], open=row["total"] - row["completed"])
 
     def add(self, task: Task) -> Task:
@@ -116,6 +120,10 @@ class PostgresTaskRepository:
         return self.db.execute(f"DELETE FROM {self.t} WHERE id = %s", (id,)) > 0
 
 
+# Timed events by their instant, all-day events by their 00:00Z date; params: timed start/end, all-day start/end.
+_IN_WINDOWS = "((NOT all_day AND starts_at >= %s AND starts_at < %s) OR (all_day AND starts_at >= %s AND starts_at < %s))"
+
+
 def _event(row: dict[str, Any]) -> Event:
     # psycopg returns timestamptz in the session's timezone; the domain always works in UTC.
     return Event(id=row["id"], title=row["title"], starts_at=row["starts_at"].astimezone(dt.UTC), all_day=row["all_day"])
@@ -134,17 +142,22 @@ class PostgresEventRepository:
         rows = self.db.query(f"SELECT id, title, starts_at, all_day FROM {self.t} WHERE id = %s", (id,))
         return _event(rows[0]) if rows else None
 
-    def list_starting_between(
-        self, timed: tuple[dt.datetime, dt.datetime], all_day: tuple[dt.datetime, dt.datetime], limit: int
-    ) -> list[Event]:
+    def list_starting_between(self, timed: Window, all_day: Window, limit: int) -> list[Event]:
         rows = self.db.query(
-            f"""SELECT id, title, starts_at, all_day FROM {self.t}
-                WHERE (NOT all_day AND starts_at >= %s AND starts_at < %s)
-                   OR (all_day AND starts_at >= %s AND starts_at < %s)
-                ORDER BY starts_at, id LIMIT %s""",
+            f"SELECT id, title, starts_at, all_day FROM {self.t} WHERE {_IN_WINDOWS} ORDER BY starts_at, id LIMIT %s",
             (*timed, *all_day, limit),
         )
         return [_event(r) for r in rows]
+
+    def counts(self, windows: tuple[Window, Window] | None, now: dt.datetime, today_all_day: dt.datetime) -> EventCounts:
+        where, params = (f"WHERE {_IN_WINDOWS}", (*windows[0], *windows[1])) if windows else ("", ())
+        row = self.db.query(
+            f"""SELECT count(*) AS total,
+                       count(*) FILTER (WHERE (NOT all_day AND starts_at < %s) OR (all_day AND starts_at < %s)) AS past
+                FROM {self.t} {where}""",
+            (now, today_all_day, *params),
+        )[0]
+        return EventCounts(total=row["total"], past=row["past"], upcoming=row["total"] - row["past"])
 
     def add(self, event: Event) -> Event:
         row = self.db.query(

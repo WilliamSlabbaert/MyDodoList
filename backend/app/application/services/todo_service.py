@@ -26,6 +26,11 @@ class TodoService(CrudService[Task]):
         done = None if status == "all" else status == "done"
         return self.repo.list_due_between(start, end, done, limit)
 
-    def counts(self) -> TaskCounts:
-        """Total / completed / open counts over all tasks, without loading any of them."""
-        return self.repo.counts()
+    def counts(self, start: dt.date | None = None, end: dt.date | None = None) -> TaskCounts:
+        """Total / completed / open, without loading any tasks. With a range: only tasks due in [start, end]
+        (undated tasks never match); without one: all tasks."""
+        if (start is None) != (end is None):
+            raise InvalidInputError("give both 'from' and 'to', or neither")
+        if start and end and start > end:
+            raise InvalidInputError("'from' must not be after 'to'")
+        return self.repo.counts((start, end) if start and end else None)

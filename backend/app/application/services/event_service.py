@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 from app.application.errors import InvalidInputError
 from app.application.services.crud_service import CrudService
-from app.domain.models import Event
+from app.domain.models import Event, EventCounts
 from app.domain.repositories import EventRepository
 
 
@@ -37,9 +37,24 @@ class EventService(CrudService[Event]):
 
     def list_between(self, start: dt.date, end: dt.date, tz: ZoneInfo, limit: int) -> list[Event]:
         """Events on local dates [start, end] for a viewer in `tz`, filtered and limited in the database."""
-        if start > end:
-            raise InvalidInputError("'from' must not be after 'to'")
-        after_end = end + dt.timedelta(days=1)
-        timed = (_midnight(start, tz), _midnight(after_end, tz))  # the viewer's local days, as UTC instants
-        all_day = (_midnight(start, dt.UTC), _midnight(after_end, dt.UTC))  # all-day events are stored at 00:00Z
-        return self.repo.list_starting_between(timed, all_day, limit)
+        return self.repo.list_starting_between(*_windows(start, end, tz), limit)
+
+    def counts(
+        self, tz: ZoneInfo, start: dt.date | None = None, end: dt.date | None = None, now: dt.datetime | None = None
+    ) -> EventCounts:
+        """Total / past / upcoming for a viewer in `tz`, without loading any events. With a range: only events on
+        local dates [start, end]; without one: all events."""
+        if (start is None) != (end is None):
+            raise InvalidInputError("give both 'from' and 'to', or neither")
+        now = now or dt.datetime.now(dt.UTC)
+        today_all_day = _midnight(now.astimezone(tz).date(), dt.UTC)  # all-day events before the viewer's today
+        windows = _windows(start, end, tz) if start and end else None
+        return self.repo.counts(windows, now, today_all_day)
+
+
+def _windows(start: dt.date, end: dt.date, tz: ZoneInfo) -> tuple[tuple[dt.datetime, dt.datetime], ...]:
+    """UTC windows covering local dates [start, end]: (timed events in the viewer's days, all-day events at 00:00Z)."""
+    if start > end:
+        raise InvalidInputError("'from' must not be after 'to'")
+    after_end = end + dt.timedelta(days=1)
+    return (_midnight(start, tz), _midnight(after_end, tz)), (_midnight(start, dt.UTC), _midnight(after_end, dt.UTC))
