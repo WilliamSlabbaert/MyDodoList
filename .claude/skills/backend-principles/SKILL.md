@@ -39,11 +39,13 @@ The layer boundaries below still hold: keeping SQL, HTTP and business rules apar
 api/controllers/<name>_controller.py   → HTTP routes (one router per resource), DTO ↔ entity mapping
 api/schemas.py                         → Pydantic DTOs + validation
 api/rate_limit.py                      → per-client rate limiting for expensive endpoints
-application/services/<name>_service.py → use cases: TodoService, EventService, AttachmentService, ChatService
+application/services/<name>_service.py → use cases: TodoService, EventService, AttachmentService, DocumentIndexService, ChatService
 application/services/crud_service.py   → CrudService[T] base the entity services extend
 application/services/chat_tools.py     → the tools the chatbot may call, mapped to services
 application/errors.py                  → NotFoundError (404), InvalidInputError (422), mapped in main.py
-domain/         → entities, ports (Repository, TaskRepository, EventRepository, LLMClient), domain errors
+domain/models/<type>.py                → entities, one type per file (task.py holds Task + TaskCounts)
+domain/repositories/<type>_repository.py → persistence ports, one per file (Repository base in repository.py)
+domain/llm.py, domain/embedder.py      → ports for external services (LLMClient, Embedder)
 infrastructure/ → adapters: Postgres repositories (psycopg pool), LiteLLMClient
 helpers/        → stateless utilities with no app imports: TextExtractHelper (PDF/Word/Markdown → text), ChunkingHelper (text → sentence chunks), VectorHelper (text → embeddings via LiteLLM)
 main.py         → composition root: the ONLY place concrete classes are wired together
@@ -52,7 +54,8 @@ main.py         → composition root: the ONLY place concrete classes are wired 
 Naming: services and controllers are named after what they serve (`TodoService` / `todo_controller`), never a generic `services.py` or `routes.py`.
 
 - `domain/` imports no FastAPI, Pydantic, psycopg or other layers.
-- `application/` imports `domain/` only. It never sees HTTP types or SQL.
+- `application/` imports `domain/` (and stateless `helpers/`). It never sees HTTP types or SQL. External services
+  (LLM, embeddings) are reached through a domain port, never a helper or adapter directly.
 - `api/` maps DTO ↔ entity and calls services. It holds no business rules or SQL.
 - `infrastructure/` imports `domain/` only. Rows are mapped to entities inside the repository.
 - Concrete classes are wired up only in `main.py` (`create_app`). Nothing else instantiates a repository or `Database`.
@@ -71,10 +74,10 @@ Naming: services and controllers are named after what they serve (`TodoService` 
 
 ## Adding a new entity (recipe)
 
-1. `domain/models.py`: add a dataclass.
+1. `domain/models/<name>.py`: add a dataclass.
 2. `infrastructure/postgres.py`: add a `CREATE TABLE IF NOT EXISTS` in `Database.__init__` (use `self.table(...)` so it lands in the right schema) and a `Postgres<Name>Repository` that builds entities from rows.
 3. `api/schemas.py`: add `<Name>Create`, `<Name>Update` (partial, explicit null rejected for required fields) and `<Name>Out`.
-4. `application/services/<name>_service.py`: add `class <Name>Service(CrudService[<Name>])` with `entity_name = "<Name>"`.
+4. `domain/repositories/<name>_repository.py`: add the port. `application/services/<name>_service.py`: add `class <Name>Service(CrudService[<Name>])` with `entity_name = "<Name>"`.
 5. `api/controllers/<name>_controller.py`: add `router` plus a `get_<name>_service` dependency.
 6. `main.py`: wire `app.state.<name>_service = <Name>Service(Postgres<Name>Repository(db))` and add the controller to the router loop.
 7. `tests/test_<name>s.py` (like `test_tasks.py` / `test_events.py`): add one CRUD test and one validation test. Shared test helpers (`FakeLLM`, `ask`, seed data) live in `tests/helpers.py`.

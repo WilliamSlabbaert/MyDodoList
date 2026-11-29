@@ -6,6 +6,7 @@ import uuid
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from helpers import FakeEmbedder
 
 from app.main import create_app  # also loads backend/.env
 
@@ -18,6 +19,10 @@ def make_client():
     schemas, clients = [], []
 
     def make(llm=None, **app_options) -> TestClient:
+        # Never call the real embedding provider from tests (backend/.env may set EMBEDDING_MODEL): use a fake one,
+        # with a small vector size, unless a test passes its own.
+        app_options.setdefault("embedder", FakeEmbedder())
+        app_options.setdefault("vector_dimensions", FakeEmbedder.DIMENSIONS)
         schema = f"test_{uuid.uuid4().hex[:10]}"
         schemas.append(schema)
         client = TestClient(create_app(url, db_schema=schema, llm=llm, **app_options))

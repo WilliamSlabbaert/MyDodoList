@@ -4,9 +4,10 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request, Response, UploadFile
 
-from app.api.schemas import AttachmentOut
+from app.api.schemas import AttachmentOut, AttachmentUploadOut, ChunkOut, IndexOut
 from app.application.services.attachment_service import MAX_ATTACHMENT_BYTES, AttachmentService
-from app.domain.models import Attachment
+from app.domain.models.attachment import Attachment
+from app.domain.models.document_chunk import DocumentChunk
 
 
 def get_attachment_service(request: Request) -> AttachmentService:
@@ -22,12 +23,18 @@ def list_attachments(event_id: int, svc: Service) -> list[Attachment]:
     return svc.list(event_id)
 
 
-@router.post("", response_model=AttachmentOut, status_code=201)
-async def upload_attachment(event_id: int, file: UploadFile, svc: Service) -> Attachment:
-    # Read one byte past the limit: enough for the service to reject an oversized file without
-    # loading all of it into memory.
-    data = await file.read(MAX_ATTACHMENT_BYTES + 1)
-    return svc.add(event_id, file.filename or "file", file.content_type or "", data)
+@router.post("", response_model=AttachmentUploadOut, status_code=201)
+def upload_attachment(event_id: int, file: UploadFile, svc: Service) -> AttachmentUploadOut:
+    # A plain (sync) route: indexing calls the embedding provider and the database, and FastAPI runs sync routes
+    # in a worker thread, so a slow upload doesn't block other requests.
+    # Read one byte past the limit: enough for the service to reject an oversized file without loading all of it.
+    data = file.file.read(MAX_ATTACHMENT_BYTES + 1)
+    attachment, index = svc.add(event_id, file.filename or "file", file.content_type or "", data)
+    return AttachmentUploadOut(
+        **AttachmentOut.model_validate(attachment).model_dump(),
+        search_chunks=index.chunks,
+        search_warning=index.warning,
+    )
 
 
 @router.get("/{attachment_id}")
@@ -42,6 +49,17 @@ def download_attachment(event_id: int, attachment_id: int, svc: Service) -> Resp
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.get("/{attachment_id}/chunks", response_model=list[ChunkOut])
+def list_attachment_chunks(event_id: int, attachment_id: int, svc: Service) -> list[DocumentChunk]:
+    return svc.chunks(event_id, attachment_id)
+
+
+@router.post("/{attachment_id}/index", response_model=IndexOut)
+def reindex_attachment(event_id: int, attachment_id: int, svc: Service) -> IndexOut:
+    index = svc.reindex(event_id, attachment_id)
+    return IndexOut(search_chunks=index.chunks, search_warning=index.warning)
 
 
 @router.delete("/{attachment_id}", status_code=204)

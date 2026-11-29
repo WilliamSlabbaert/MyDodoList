@@ -17,7 +17,9 @@ def test_attachment_upload_download_delete(make_client):
     assert up.status_code == 201
     meta = up.json()
     assert (meta["filename"], meta["content_type"], meta["size"]) == ("tickets.html", "text/html", 25)
-    assert c.get(url).json() == [meta]
+    listed = c.get(url).json()
+    assert listed == [{k: meta[k] for k in ("id", "filename", "content_type", "size")}]
+    assert meta["search_chunks"] == 0 and "not searchable" in meta["search_warning"]  # .html isn't a text document
     download = c.get(f"{url}/{meta['id']}")
     assert download.content == b"<script>alert(1)</script>"
     # Served as a download, never rendered as a page (an uploaded HTML file must not run scripts).

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Request
 
 from app.api.schemas import TaskCreate, TaskOut, TaskUpdate
 from app.application.services.todo_service import TodoService
-from app.domain.models import Task
+from app.domain.models.task import Task
 
 
 def get_todo_service(request: Request) -> TodoService:

@@ -65,6 +65,8 @@
 
 	// ---- Files: uploaded and deleted right away (not on Save), since they are stored separately from the event.
 	let files = $state<Attachment[]>([]);
+	// Search status of files uploaded in this popup (by id), e.g. "Searchable · 3 chunks" or why not.
+	let searchNotes = $state<Record<number, string>>({});
 	// The event `files` belong to. Kept separately because `event` becomes null while the popup is closing,
 	// and the file links are still on screen at that moment.
 	let filesEventId = $state(0);
@@ -75,6 +77,7 @@
 	async function loadFiles(eventId: number) {
 		filesEventId = eventId;
 		files = [];
+		searchNotes = {};
 		fileError = '';
 		try {
 			files = await attachments.list(eventId);
@@ -98,7 +101,9 @@
 				continue;
 			}
 			try {
-				files.push(await attachments.upload(eventId, file));
+				const uploaded = await attachments.upload(eventId, file);
+				files.push(uploaded);
+				searchNotes[uploaded.id] = uploaded.search_warning ?? `Searchable · ${uploaded.search_chunks} chunk${uploaded.search_chunks === 1 ? '' : 's'}`;
 			} catch (e) {
 				fileError = e instanceof Error ? e.message : String(e);
 			}
@@ -156,6 +161,9 @@
 							<Icon name="file" class="sys-muted size-4 shrink-0" />
 							<a class="min-w-0 flex-1 truncate underline-offset-2 hover:underline"
 								href={attachments.downloadUrl(filesEventId, f.id)} download={f.filename}>{f.filename}</a>
+							{#if searchNotes[f.id]}
+								<span class="sys-muted max-w-40 shrink truncate text-xs" title={searchNotes[f.id]}>{searchNotes[f.id]}</span>
+							{/if}
 							<span class="sys-muted sys-mono shrink-0 text-xs">{fileSize(f.size)}</span>
 							<button type="button" class="sys-btn sys-btn--ghost sys-btn--danger sys-btn--sm sys-btn--square"
 								aria-label="Remove {f.filename}" title="Remove" onclick={() => removeFile(f)}>

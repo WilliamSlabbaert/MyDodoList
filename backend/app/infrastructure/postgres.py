@@ -11,8 +11,11 @@ from typing import Any
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
-from app.domain.models import Attachment, Event, EventCounts, Task, TaskCounts
-from app.domain.repositories import Window
+from app.domain.models.attachment import Attachment
+from app.domain.models.document_chunk import ChunkMatch, DocumentChunk
+from app.domain.models.event import Event, EventCounts
+from app.domain.models.task import Task, TaskCounts
+from app.domain.repositories.event_repository import Window
 
 _IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 
@@ -25,18 +28,32 @@ class Database:
     doesn't keep session settings between transactions.
     """
 
-    def __init__(self, url: str, schema: str = "public") -> None:
+    def __init__(self, url: str, schema: str = "public", vector_dimensions: int = 768) -> None:
         if not _IDENTIFIER.match(schema):
             raise ValueError(f"invalid schema name: {schema!r}")
+        if not 1 <= vector_dimensions <= 2000:  # pgvector can only index vectors up to 2000 long
+            raise ValueError(f"vector_dimensions must be between 1 and 2000, got {vector_dimensions}")
         self.schema = schema
         # prepare_threshold=None: PgBouncer in transaction mode can't use server-side prepared statements.
+        # check: Neon closes idle connections (and pauses the database after a few idle minutes), so a pooled
+        # connection can be dead when it's handed out. Checking first costs one tiny round-trip per request and
+        # replaces a dead connection instead of failing the request. max_idle retires idle connections early.
         # ponytail: small fixed pool; size it from load once there is real traffic.
         self.pool = ConnectionPool(
-            url, min_size=1, max_size=5, open=True, kwargs={"prepare_threshold": None, "row_factory": dict_row}
+            url,
+            min_size=1,
+            max_size=5,
+            max_idle=120,
+            check=ConnectionPool.check_connection,
+            open=True,
+            kwargs={"prepare_threshold": None, "row_factory": dict_row},
         )
         tasks, events, attachments = self.table("tasks"), self.table("events"), self.table("event_attachments")
+        chunks = self.table("event_attachment_chunks")
         with self.pool.connection() as conn:
             conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
+            # pgvector: the `vector` column type and similarity search. Installed once per database (in `public`).
+            conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
             conn.execute(f"""
                 CREATE TABLE IF NOT EXISTS {tasks} (
                     id    INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -66,6 +83,24 @@ class Database:
                     data         BYTEA   NOT NULL
                 )""")
             conn.execute(f"CREATE INDEX IF NOT EXISTS event_attachments_event_idx ON {attachments} (event_id)")
+            # Searchable pieces of each attachment's text, with their vectors. The vector length is fixed here: a
+            # different embedding model or EMBEDDING_DIMENSIONS needs this table dropped and the files re-indexed.
+            conn.execute(f"""
+                CREATE TABLE IF NOT EXISTS {chunks} (
+                    id            INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                    attachment_id INTEGER NOT NULL REFERENCES {attachments} (id) ON DELETE CASCADE,
+                    chunk_index   INTEGER NOT NULL,
+                    text          TEXT    NOT NULL,
+                    page          INTEGER,
+                    heading       TEXT,
+                    embedding     vector({int(vector_dimensions)}) NOT NULL,
+                    UNIQUE (attachment_id, chunk_index)
+                )""")
+            # HNSW: pgvector's fast nearest-neighbour index, using cosine distance (direction = meaning).
+            conn.execute(
+                f"CREATE INDEX IF NOT EXISTS event_attachment_chunks_embedding_idx ON {chunks} "
+                "USING hnsw (embedding vector_cosine_ops)"
+            )
             # Date-range queries (the chatbot's tools) hit these instead of scanning whole tables.
             conn.execute(f"CREATE INDEX IF NOT EXISTS tasks_due_idx ON {tasks} (due)")
             conn.execute(f"CREATE INDEX IF NOT EXISTS events_starts_at_idx ON {events} (starts_at)")
@@ -90,7 +125,7 @@ class Database:
 
 
 class PostgresTaskRepository:
-    """TaskRepository on Postgres (contracts documented on the port in domain/repositories.py)."""
+    """TaskRepository on Postgres (contracts documented on the port in domain/repositories/)."""
 
     def __init__(self, db: Database) -> None:
         self.db = db
@@ -158,7 +193,7 @@ def _event_from_row(row: dict[str, Any]) -> Event:
 
 
 class PostgresEventRepository:
-    """EventRepository on Postgres (contracts documented on the port in domain/repositories.py)."""
+    """EventRepository on Postgres (contracts documented on the port in domain/repositories/)."""
 
     def __init__(self, db: Database) -> None:
         self.db = db
@@ -214,7 +249,7 @@ _ATTACHMENT_COLUMNS = "id, event_id, filename, content_type, size"  # everything
 
 
 class PostgresAttachmentRepository:
-    """AttachmentRepository on Postgres (contracts documented on the port in domain/repositories.py)."""
+    """AttachmentRepository on Postgres (contracts documented on the port in domain/repositories/)."""
 
     def __init__(self, db: Database) -> None:
         self.db = db
@@ -246,3 +281,76 @@ class PostgresAttachmentRepository:
     def delete(self, event_id: int, attachment_id: int) -> bool:
         deleted = self.db.execute(f"DELETE FROM {self.table} WHERE event_id = %s AND id = %s", (event_id, attachment_id))
         return deleted > 0
+
+
+def _vector_literal(vector: list[float]) -> str:
+    """A vector in pgvector's text format, "[0.1,0.2,...]", passed as a normal %s parameter and cast with ::vector.
+    Avoids a separate pgvector Python package for one conversion."""
+    return "[" + ",".join(repr(float(value)) for value in vector) + "]"
+
+
+_CHUNK_COLUMNS = "c.attachment_id, c.chunk_index, c.text, c.page, c.heading"
+
+
+def _chunk_from_row(row: dict[str, Any]) -> DocumentChunk:
+    return DocumentChunk(
+        attachment_id=row["attachment_id"],
+        index=row["chunk_index"],
+        text=row["text"],
+        page=row["page"],
+        heading=row["heading"],
+    )
+
+
+class PostgresChunkRepository:
+    """ChunkRepository on Postgres + pgvector (contracts documented on the port in domain/repositories/)."""
+
+    def __init__(self, db: Database) -> None:
+        self.db = db
+        self.table = db.table("event_attachment_chunks")
+        self.attachments = db.table("event_attachments")
+
+    def replace_for_attachment(self, attachment_id: int, chunks: list[DocumentChunk], vectors: list[list[float]]) -> int:
+        if len(chunks) != len(vectors):
+            raise ValueError(f"got {len(chunks)} chunks but {len(vectors)} vectors")
+        rows = [
+            (attachment_id, chunk.index, chunk.text, chunk.page, chunk.heading, _vector_literal(vector))
+            for chunk, vector in zip(chunks, vectors)
+        ]
+        # One connection block = one transaction: the old chunks are only gone if the new ones are all stored.
+        with self.db.pool.connection() as conn:
+            conn.execute(f"DELETE FROM {self.table} WHERE attachment_id = %s", (attachment_id,))
+            with conn.cursor() as cursor:
+                cursor.executemany(
+                    f"""INSERT INTO {self.table} (attachment_id, chunk_index, text, page, heading, embedding)
+                        VALUES (%s, %s, %s, %s, %s, %s::vector)""",
+                    rows,
+                )
+        return len(rows)
+
+    def list_for_attachment(self, attachment_id: int) -> list[DocumentChunk]:
+        rows = self.db.query(
+            f"SELECT {_CHUNK_COLUMNS} FROM {self.table} c WHERE c.attachment_id = %s ORDER BY c.chunk_index",
+            (attachment_id,),
+        )
+        return [_chunk_from_row(r) for r in rows]
+
+    def delete_for_attachment(self, attachment_id: int) -> int:
+        return self.db.execute(f"DELETE FROM {self.table} WHERE attachment_id = %s", (attachment_id,))
+
+    def search(self, query_vector: list[float], limit: int, event_id: int | None = None) -> list[ChunkMatch]:
+        # <=> is pgvector's cosine distance (0 = same direction); similarity = 1 - distance.
+        where, params = ("WHERE a.event_id = %s", (event_id,)) if event_id is not None else ("", ())
+        vector = _vector_literal(query_vector)
+        rows = self.db.query(
+            f"""SELECT {_CHUNK_COLUMNS}, a.filename, a.event_id, 1 - (c.embedding <=> %s::vector) AS score
+                FROM {self.table} c JOIN {self.attachments} a ON a.id = c.attachment_id
+                {where}
+                ORDER BY c.embedding <=> %s::vector
+                LIMIT %s""",
+            (vector, *params, vector, limit),
+        )
+        return [
+            ChunkMatch(chunk=_chunk_from_row(r), filename=r["filename"], event_id=r["event_id"], score=float(r["score"]))
+            for r in rows
+        ]

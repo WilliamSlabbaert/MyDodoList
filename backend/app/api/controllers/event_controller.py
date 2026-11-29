@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Request
 
 from app.api.schemas import EventCreate, EventOut, EventUpdate
 from app.application.services.event_service import EventService
-from app.domain.models import Event
+from app.domain.models.event import Event
 
 
 def get_event_service(request: Request) -> EventService:

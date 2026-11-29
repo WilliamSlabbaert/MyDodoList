@@ -2,6 +2,8 @@
 import datetime as dt
 import io
 import json
+import re
+import zlib
 from typing import Any
 
 import docx
@@ -95,3 +97,28 @@ def make_docx() -> bytes:
     buffer = io.BytesIO()
     document.save(buffer)
     return buffer.getvalue()
+
+
+class FakeEmbedder:
+    """Stands in for the embedding provider (free, offline, deterministic). Each word adds to one of DIMENSIONS slots
+    (picked by a stable hash), so texts that share words get similar vectors and search behaves sensibly."""
+
+    DIMENSIONS = 64
+
+    def __init__(self, fail: bool = False) -> None:
+        self.fail = fail  # True = behave like a provider that is down
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        if self.fail:
+            raise RuntimeError("embedding provider unavailable")
+        return [self._vector(text) for text in texts]
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._vector(text)
+
+    def _vector(self, text: str) -> list[float]:
+        vector = [0.0] * self.DIMENSIONS
+        for word in re.findall(r"[a-z]+", text.lower()):
+            vector[zlib.crc32(word.encode()) % self.DIMENSIONS] += 1.0
+        length = sum(v * v for v in vector) ** 0.5 or 1.0
+        return [v / length for v in vector] if any(vector) else [1.0] + [0.0] * (self.DIMENSIONS - 1)

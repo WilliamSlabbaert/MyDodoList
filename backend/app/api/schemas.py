@@ -64,6 +64,38 @@ class AttachmentOut(BaseModel):
     size: int
 
 
+class IndexOut(BaseModel):
+    """What happened when a file was made searchable: chunks stored, or why none were."""
+
+    search_chunks: int
+    search_warning: str | None
+
+
+class AttachmentUploadOut(AttachmentOut, IndexOut):
+    """An uploaded file's metadata plus its indexing result."""
+
+
+class ChunkOut(BaseModel):
+    """One searchable piece of a file (its vector is never sent to clients)."""
+
+    model_config = ConfigDict(from_attributes=True)
+    index: int
+    text: str
+    page: int | None
+    heading: str | None
+
+
+class SearchResultOut(BaseModel):
+    event_id: int
+    attachment_id: int
+    filename: str
+    chunk_index: int
+    page: int | None
+    heading: str | None
+    text: str
+    score: float  # similarity of meaning to the question, 1 = identical
+
+
 class ChatMessageIn(BaseModel):
     # No "system" role: the server owns the system prompt, clients can't inject one.
     role: Literal["user", "assistant"]

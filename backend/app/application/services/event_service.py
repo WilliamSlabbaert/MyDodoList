@@ -5,8 +5,8 @@ from zoneinfo import ZoneInfo
 
 from app.application.errors import InvalidInputError
 from app.application.services.crud_service import CrudService
-from app.domain.models import Event, EventCounts
-from app.domain.repositories import EventRepository
+from app.domain.models.event import Event, EventCounts
+from app.domain.repositories.event_repository import EventRepository
 
 
 def local_date(event: Event, tz: ZoneInfo) -> dt.date:

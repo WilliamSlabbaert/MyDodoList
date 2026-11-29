@@ -3,7 +3,7 @@ from dataclasses import replace
 from typing import Any, Generic, TypeVar
 
 from app.application.errors import NotFoundError
-from app.domain.repositories import Repository
+from app.domain.repositories.repository import Repository
 
 T = TypeVar("T")
 

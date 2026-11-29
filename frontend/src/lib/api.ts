@@ -6,6 +6,8 @@ export type Task = { id: number; title: string; due: string | null; done: boolea
 export type CalendarEvent = { id: number; title: string; starts_at: string; all_day: boolean; location: string | null };
 export type EventInput = { title: string; starts_at: string; all_day: boolean; location: string | null };
 export type Attachment = { id: number; filename: string; content_type: string; size: number };
+/** Upload result: the file plus whether its text was made searchable (and why not, if it wasn't). */
+export type UploadedAttachment = Attachment & { search_chunks: number; search_warning: string | null };
 
 type Fetch = typeof fetch;
 
@@ -43,7 +45,7 @@ export const MAX_EVENT_FILE_BYTES = 10 * 1024 * 1024;
 export const attachments = {
 	list: (eventId: number) => request<Attachment[]>(`events/${eventId}/attachments`),
 	// Not `request`: a file upload is multipart form data, and the browser must set its own Content-Type.
-	async upload(eventId: number, file: File): Promise<Attachment> {
+	async upload(eventId: number, file: File): Promise<UploadedAttachment> {
 		const body = new FormData();
 		body.append('file', file);
 		const res = await fetch(`/api/events/${eventId}/attachments`, { method: 'POST', body });

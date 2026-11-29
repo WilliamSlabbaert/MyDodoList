@@ -17,7 +17,8 @@ from app.application.errors import InvalidInputError
 from app.application.services.event_service import EventService, local_date
 from app.application.services.todo_service import TodoService
 from app.domain.llm import ToolCall, ToolSpec
-from app.domain.models import Event, Task
+from app.domain.models.event import Event
+from app.domain.models.task import Task
 
 WRITE_TOOLS = frozenset({"create_task", "create_event"})
 MAX_RESULTS = 50  # rows per tool call

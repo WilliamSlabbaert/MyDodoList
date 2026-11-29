@@ -4,8 +4,8 @@ from typing import Literal
 
 from app.application.errors import InvalidInputError
 from app.application.services.crud_service import CrudService
-from app.domain.models import Task, TaskCounts
-from app.domain.repositories import TaskRepository
+from app.domain.models.task import Task, TaskCounts
+from app.domain.repositories.task_repository import TaskRepository
 
 TaskStatus = Literal["open", "done", "all"]
 
