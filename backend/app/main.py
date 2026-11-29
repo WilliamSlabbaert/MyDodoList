@@ -26,6 +26,7 @@ from app.application.services.chat_file_service import ChatFileService
 from app.application.services.chat_service import ChatService
 from app.application.services.chat_tools import ChatTools
 from app.application.services.document_index_service import DocumentIndexService
+from app.application.services.event_file_service import EventFileService
 from app.application.services.event_service import EventService
 from app.application.services.todo_service import TodoService
 from app.domain.embedder import Embedder
@@ -122,9 +123,14 @@ def create_app(
     app.state.attachment_service = AttachmentService(
         PostgresAttachmentRepository(db), app.state.event_service, app.state.document_index_service
     )
-    app.state.chat_service = ChatService(
-        llm or default_llm(), ChatTools(app.state.todo_service, app.state.event_service)
+    # What Dodo can do: read/create tasks and events, read an event's files, search all files by meaning.
+    chat_tools = ChatTools(
+        app.state.todo_service,
+        app.state.event_service,
+        EventFileService(app.state.attachment_service),
+        app.state.document_index_service,
     )
+    app.state.chat_service = ChatService(llm or default_llm(), chat_tools)
     app.state.chat_file_service = ChatFileService(PostgresChatFileRepository(db))
     # Chat messages per client per minute (each one is a paid model call).
     app.state.chat_limiter = RateLimiter(chat_rate_limit or _positive_int("CHAT_RATE_LIMIT", 20))

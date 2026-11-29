@@ -277,6 +277,18 @@ class PostgresAttachmentRepository:
         )[0]
         return Attachment(**row)
 
+    def filenames_by_event(self, event_ids: list[int]) -> dict[int, list[str]]:
+        if not event_ids:
+            return {}
+        rows = self.db.query(
+            f"SELECT event_id, filename FROM {self.table} WHERE event_id = ANY(%s) ORDER BY event_id, id",
+            (event_ids,),
+        )
+        names: dict[int, list[str]] = {}
+        for row in rows:
+            names.setdefault(row["event_id"], []).append(row["filename"])
+        return names
+
     def get_file(self, event_id: int, attachment_id: int) -> tuple[Attachment, bytes] | None:
         rows = self.db.query(
             f"SELECT {_ATTACHMENT_COLUMNS}, data FROM {self.table} WHERE event_id = %s AND id = %s",

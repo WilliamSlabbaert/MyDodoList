@@ -55,6 +55,10 @@ class AttachmentService:
         attachment, _data = self.get_file(event_id, attachment_id)
         return self.index.list_chunks(attachment.id)
 
+    def filenames_by_event(self, event_ids: list[int]) -> dict[int, list[str]]:
+        """For each given event that has attachments, their file names (oldest first), in one query."""
+        return self.repo.filenames_by_event(event_ids)
+
     def get_file(self, event_id: int, attachment_id: int) -> tuple[Attachment, bytes]:
         """Metadata plus bytes for a download. Raises NotFoundError when it isn't on this event."""
         found = self.repo.get_file(event_id, attachment_id)

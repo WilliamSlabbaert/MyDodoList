@@ -28,6 +28,11 @@ class TextExtractionError(Exception):
 
 class TextExtractHelper:
     @staticmethod
+    def as_text(pages: list[ExtractedPage]) -> str:
+        """All pages as one text for a model to read; PDF pages are labelled "[Page 2]" so answers can cite them."""
+        return "\n\n".join(f"[Page {page.page}]\n{page.text}" if page.page else page.text for page in pages)
+
+    @staticmethod
     def extract(filename: str, data: bytes) -> list[ExtractedPage]:
         """Text of a .pdf, .docx, .md, .markdown or .txt file, picking the reader by extension (any case).
         Raises TextExtractionError for other types (old .doc files get a hint to save as .docx)."""

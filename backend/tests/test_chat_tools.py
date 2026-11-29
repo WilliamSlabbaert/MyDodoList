@@ -12,16 +12,16 @@ def test_chat_events_in_users_timezone(make_client):
     # 23:30 UTC on 3 Dec is 00:30 on 4 Dec in Brussels; all-day events keep their date in every timezone.
     llm = FakeLLM([ToolCall("t", "list_events", {"from": "2026-12-04", "to": "2026-12-04"})], "ok")
     c = make_client(llm=llm)
-    c.post("/api/events", json={"title": "Late call", "starts_at": "2026-12-03T23:30:00Z"})
-    c.post("/api/events", json={"title": "Holiday", "starts_at": "2026-12-04T00:00:00Z", "all_day": True})
+    late = c.post("/api/events", json={"title": "Late call", "starts_at": "2026-12-03T23:30:00Z"}).json()["id"]
+    holiday = c.post("/api/events", json={"title": "Holiday", "starts_at": "2026-12-04T00:00:00Z", "all_day": True})
     c.post("/api/events", json={"title": "Day before", "starts_at": "2026-12-03T12:00:00Z"})
 
     ask(c, "What's on 4 December?", timezone="Europe/Brussels")
 
     assert "Europe/Brussels" in llm.calls[0][0].content
     assert tool_results(llm)["t"]["events"] == [
-        {"title": "Late call", "date": "2026-12-04", "time": "00:30"},
-        {"title": "Holiday", "date": "2026-12-04", "time": None},
+        {"id": late, "title": "Late call", "date": "2026-12-04", "time": "00:30"},
+        {"id": holiday.json()["id"], "title": "Holiday", "date": "2026-12-04", "time": None},
     ]
 
 

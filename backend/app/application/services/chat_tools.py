@@ -13,10 +13,13 @@ from dataclasses import asdict, dataclass
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from app.application.errors import InvalidInputError
+from app.application.errors import InvalidInputError, NotFoundError
+from app.application.services.document_index_service import DocumentIndexService
+from app.application.services.event_file_service import EventFileService, EventFileText
 from app.application.services.event_service import EventService, local_date
 from app.application.services.todo_service import TodoService
 from app.domain.llm import ToolCall, ToolSpec
+from app.domain.models.document_chunk import ChunkMatch
 from app.domain.models.event import Event
 from app.domain.models.task import Task
 
@@ -25,6 +28,12 @@ MAX_RESULTS = 50  # rows per tool call
 MAX_RANGE_DAYS = 31  # longest date range a single call may cover
 MAX_TITLE = 500  # same limit as the API's Title type
 MAX_LOCATION = 200  # same limit as the API's Location type
+MAX_SEARCH_RESULTS = 5  # file chunks per search_files call
+MAX_QUERY = 300  # characters in a search_files query
+# ponytail: matches below this similarity are dropped, so Dodo says "not found" instead of answering from an unrelated
+# paragraph. 0.45 is a starting point from a few live Gemini checks (related text scored about 0.55-0.70); tune it on
+# real files.
+MIN_SEARCH_SCORE = 0.45
 _HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
@@ -125,6 +134,42 @@ SPECS = [
             "additionalProperties": False,
         },
     ),
+    ToolSpec(
+        name="read_event_files",
+        description=(
+            "Read the text of the files attached to one event (an invite, ticket, agenda, notes). Use it when the "
+            "answer may be in an event's files; list_events shows which events have files and their ids. "
+            "Returns each file's text, or a note when a file can't be read (for example a photo)."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {"event_id": {"type": "integer", "description": "The event's id, from list_events."}},
+            "required": ["event_id"],
+            "additionalProperties": False,
+        },
+    ),
+    ToolSpec(
+        name="search_files",
+        description=(
+            "Search the text of all files attached to events by meaning (not exact words). Use it when the user asks "
+            "about something in their files but you don't know which event it's in, or an event's files are too long "
+            "to read whole. Returns the best-matching passages with their file, page and event, or none if nothing "
+            "matches well."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": f"What to look for, as a short self-contained phrase (at most {MAX_QUERY} characters), "
+                    "e.g. 'team dinner start time'.",
+                },
+                "event_id": {"type": "integer", "description": "Optional: search only this event's files (id from list_events)."},
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    ),
 ]
 
 
@@ -186,15 +231,39 @@ def _scope(start: dt.date | None, end: dt.date | None) -> dict[str, str] | str:
     return {"from": start.isoformat(), "to": end.isoformat()} if start and end else "all"
 
 
-def _event_for_model(event: Event, tz: ZoneInfo) -> dict[str, Any]:
-    """An event as the model sees it: local date and time; location only when set (fewer tokens)."""
-    item = {
+def _event_for_model(event: Event, tz: ZoneInfo, filenames: list[str]) -> dict[str, Any]:
+    """An event as the model sees it: its id (for read_event_files), local date and time; location and file names
+    only when there are any (fewer tokens)."""
+    item: dict[str, Any] = {
+        "id": event.id,
         "title": event.title,
         "date": local_date(event, tz).isoformat(),
         "time": None if event.all_day else event.starts_at.astimezone(tz).strftime("%H:%M"),
     }
     if event.location:
         item["location"] = event.location
+    if filenames:
+        item["files"] = filenames
+    return item
+
+
+def _file_for_model(file: EventFileText) -> dict[str, Any]:
+    """An event file as the model sees it: its text, or a note saying why it wasn't read (or was cut short)."""
+    item: dict[str, Any] = {"filename": file.filename, "type": file.content_type}
+    if file.text is not None:
+        item["text"] = file.text
+    if file.note:
+        item["note"] = file.note
+    return item
+
+
+def _match_for_model(match: ChunkMatch, event_title: str) -> dict[str, Any]:
+    """A search hit as the model sees it: where it comes from (for citing), how well it matches, and its text."""
+    item: dict[str, Any] = {"event_id": match.event_id, "event": event_title, "filename": match.filename}
+    if match.chunk.page is not None:
+        item["page"] = match.chunk.page
+    item["score"] = round(match.score, 2)
+    item["text"] = match.chunk.text
     return item
 
 
@@ -205,9 +274,13 @@ def _error(message: str) -> ToolResult:
 class ChatTools:
     specs = SPECS
 
-    def __init__(self, todos: TodoService, events: EventService) -> None:
+    def __init__(
+        self, todos: TodoService, events: EventService, files: EventFileService, search: DocumentIndexService
+    ) -> None:
         self.todos = todos
         self.events = events
+        self.files = files
+        self.search = search
 
     def run(self, call: ToolCall, tz: ZoneInfo) -> ToolResult:
         """Execute one tool call for a user in `tz`. Always returns JSON for the model (results or an error);
@@ -219,6 +292,8 @@ class ChatTools:
             "count_events": self._count_events,
             "create_task": self._create_task,
             "create_event": self._create_event,
+            "read_event_files": self._read_event_files,
+            "search_files": self._search_files,
         }
         handler = handlers.get(call.name)
         if handler is None:
@@ -227,6 +302,8 @@ class ChatTools:
             return _error("arguments were not valid JSON")
         try:
             return handler(call.arguments, tz)
+        except NotFoundError as exc:
+            return _error(str(exc))  # e.g. an event id that doesn't exist
         except (ValueError, TypeError, InvalidInputError) as exc:
             return _error(f"invalid arguments: {exc}")
 
@@ -247,8 +324,10 @@ class ChatTools:
     def _list_events(self, args: dict[str, Any], tz: ZoneInfo) -> ToolResult:
         start, end = _required_range(args, {"from", "to"})
         events = self.events.list_between(start, end, tz, limit=MAX_RESULTS + 1)  # +1 reveals truncation
+        shown = events[:MAX_RESULTS]
+        filenames = self.files.filenames_by_event([e.id for e in shown])  # one query for all of them
         payload = {
-            "events": [_event_for_model(e, tz) for e in events[:MAX_RESULTS]],
+            "events": [_event_for_model(e, tz, filenames.get(e.id, [])) for e in shown],
             "truncated": len(events) > MAX_RESULTS,
         }
         return ToolResult(json.dumps(payload))
@@ -262,6 +341,37 @@ class ChatTools:
         start, end = _optional_range(args)
         counts = asdict(self.events.counts(tz, start, end))
         return ToolResult(json.dumps({"scope": _scope(start, end), **counts}))
+
+    def _read_event_files(self, args: dict[str, Any], _tz: ZoneInfo) -> ToolResult:
+        _check_args(args, {"event_id"})
+        event_id = args.get("event_id")
+        if not isinstance(event_id, int) or isinstance(event_id, bool):
+            raise ValueError("'event_id' must be a whole number from list_events")
+        event = self.events.get(event_id)  # NotFoundError for an unknown id
+        payload: dict[str, Any] = {"event": event.title, "files": [_file_for_model(f) for f in self.files.read(event_id)]}
+        if not payload["files"]:
+            payload["note"] = "this event has no files"
+        return ToolResult(json.dumps(payload))
+
+    def _search_files(self, args: dict[str, Any], _tz: ZoneInfo) -> ToolResult:
+        """The question becomes a vector (embedding) and pgvector finds the closest stored file chunks."""
+        _check_args(args, {"query", "event_id"})
+        query = args.get("query")
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError("'query' is required")
+        if len(query) > MAX_QUERY:
+            raise ValueError(f"'query' can be at most {MAX_QUERY} characters")
+        event_id = args.get("event_id")
+        if event_id is not None and (not isinstance(event_id, int) or isinstance(event_id, bool)):
+            raise ValueError("'event_id' must be a whole number from list_events")
+        if not self.search.enabled:
+            return _error("file search is off on this server; use read_event_files for a specific event instead")
+        matches = [m for m in self.search.search(query.strip(), MAX_SEARCH_RESULTS, event_id) if m.score >= MIN_SEARCH_SCORE]
+        titles = {event_id: self.events.get(event_id).title for event_id in {m.event_id for m in matches}}
+        payload: dict[str, Any] = {"results": [_match_for_model(m, titles[m.event_id]) for m in matches]}
+        if not matches:
+            payload["note"] = "nothing in the files matched well enough"
+        return ToolResult(json.dumps(payload))
 
     # --- write tools: create only, through the services (same validation as the API) ---
 

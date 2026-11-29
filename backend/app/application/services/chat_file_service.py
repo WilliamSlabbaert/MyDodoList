@@ -56,8 +56,7 @@ class ChatFileService:
             pages = TextExtractHelper.extract(filename, upload.data)
         except TextExtractionError as exc:
             return ReadChatFile(record, text=None, note=str(exc))
-        # PDF pages are labelled, so Dodo can say where it found something.
-        text = "\n\n".join(f"[Page {page.page}]\n{page.text}" if page.page else page.text for page in pages)
+        text = TextExtractHelper.as_text(pages)
         if len(text) > MAX_CHAT_FILE_CHARS:
             return ReadChatFile(record, text[:MAX_CHAT_FILE_CHARS], note="only the first part was read (file too long)")
         return ReadChatFile(record, text)

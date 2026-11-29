@@ -53,7 +53,10 @@ def test_chat_tool_loop_reads_only_what_was_asked(make_client):
     assert r.json() == {"reply": "You have Standup at 09:30.", "actions": [], "files": []}
     assert len(llm.calls) == 2  # one tool round, then the answer
     offered = {t.name for t in llm.tools_seen[0]}
-    assert offered == {"list_tasks", "list_events", "count_tasks", "count_events", "create_task", "create_event"}
+    assert offered == {
+        "list_tasks", "list_events", "count_tasks", "count_events", "create_task", "create_event", "read_event_files",
+        "search_files",
+    }
     assert f"Today is {today:%A %d/%m/%Y}" in llm.calls[0][0].content  # model gets the date, not the data
 
     second = llm.calls[1]
@@ -61,7 +64,10 @@ def test_chat_tool_loop_reads_only_what_was_asked(make_client):
     result = second[-1]
     assert (result.role, result.tool_call_id) == ("tool", "c1")
     events = tool_results(llm)["c1"]["events"]
-    assert events == [{"title": "Standup", "date": str(today), "time": "09:30"}]  # far-away event filtered out
+    assert [{k: v for k, v in e.items() if k != "id"} for e in events] == [
+        {"title": "Standup", "date": str(today), "time": "09:30"}  # far-away event filtered out
+    ]
+    assert isinstance(events[0]["id"], int)  # so Dodo can ask for this event's files
     assert "Pay rent" not in result.content  # tasks weren't read: only the requested tool ran
 
 

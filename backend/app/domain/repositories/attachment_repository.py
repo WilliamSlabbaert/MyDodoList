@@ -19,6 +19,10 @@ class AttachmentRepository(Protocol):
         """Metadata plus the file's bytes, or None when it doesn't exist on this event."""
         ...
 
+    def filenames_by_event(self, event_ids: list[int]) -> dict[int, list[str]]:
+        """For each given event that has attachments, their file names (oldest first). One query for all events."""
+        ...
+
     def delete(self, event_id: int, attachment_id: int) -> bool:
         """True if the file was removed, False if it didn't exist on this event."""
         ...
