@@ -126,6 +126,16 @@ class ChatAction(BaseModel):
     time: str | None  # event start HH:MM in the user's timezone; None for tasks and all-day events
 
 
+class ChatFileOut(BaseModel):
+    """A file attached to a chat message: what was logged, and whether Dodo could read it."""
+
+    filename: str
+    content_type: str
+    readable: bool
+    note: str | None  # why it couldn't be read, or that only part of it was read
+
+
 class ChatResponse(BaseModel):
     reply: str
     actions: list[ChatAction] = []
+    files: list[ChatFileOut] = []

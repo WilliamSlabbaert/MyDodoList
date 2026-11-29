@@ -6,11 +6,9 @@ group MAX_SENTENCES per chunk, each chunk repeating the last OVERLAP_SENTENCES o
 boundary still appears whole in one of them.
 """
 import re
-from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import PurePath
 
-from app.helpers.text_extract_helper import ExtractedPage, TextExtractHelper, TextExtractionError
+from app.helpers.text_extract_helper import ExtractedPage, TextExtractHelper
 
 MAX_SENTENCES = 8  # sentences per chunk
 OVERLAP_SENTENCES = 1  # sentences repeated at the start of the next chunk
@@ -18,13 +16,6 @@ OVERLAP_SENTENCES = 1  # sentences repeated at the start of the next chunk
 # Longer runs are cut at word boundaries, and each part counts as a sentence.
 MAX_SENTENCE_CHARS = 1000
 
-_EXTRACTORS: dict[str, Callable[[bytes], list[ExtractedPage]]] = {
-    ".pdf": TextExtractHelper.extract_pdf,
-    ".docx": TextExtractHelper.extract_docx,
-    ".md": TextExtractHelper.extract_markdown,
-    ".markdown": TextExtractHelper.extract_markdown,
-    ".txt": TextExtractHelper.extract_markdown,
-}
 _HEADING = re.compile(r"^#{1,6}\s+(.+)$")  # Markdown headings; TextExtractHelper writes Word headings this way too
 _PARAGRAPH_BREAK = re.compile(r"\n\s*\n")
 # ponytail: a sentence ends at . ! or ? followed by whitespace, so abbreviations like "e.g. this" split early.
@@ -59,7 +50,7 @@ class ChunkingHelper:
 
     def chunk_file(self, filename: str, data: bytes) -> list[Chunk]:
         """Chunks of the file's text, in reading order. Raises TextExtractionError for unsupported or unreadable files."""
-        pages = _extract(filename, data)
+        pages = TextExtractHelper.extract(filename, data)
         sentences = _sentences(pages)
         return self._group(sentences, filename)
 
@@ -75,17 +66,6 @@ class ChunkingHelper:
             if start + self.max_sentences >= len(sentences):
                 break  # this window reached the end; another one would only repeat the overlap
         return chunks
-
-
-def _extract(filename: str, data: bytes) -> list[ExtractedPage]:
-    """Pick the TextExtractHelper function by file extension (case-insensitive)."""
-    extension = PurePath(filename).suffix.lower()
-    if extension == ".doc":
-        raise TextExtractionError("old .doc files can't be read: save the file as .docx")
-    extractor = _EXTRACTORS.get(extension)
-    if extractor is None:
-        raise TextExtractionError(f"unsupported file type {extension or '(none)'!r}: use .pdf, .docx, .md or .txt")
-    return extractor(data)
 
 
 def _sentences(pages: list[ExtractedPage]) -> list[_Sentence]:

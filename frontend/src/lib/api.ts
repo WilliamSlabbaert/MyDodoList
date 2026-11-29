@@ -62,12 +62,23 @@ export type ChatTurn = { role: 'user' | 'assistant'; content: string };
 /** A change Dodo made while answering. `date` is YYYY-MM-DD; `time` is local HH:MM (null for tasks/all-day). */
 export type ChatAction = { type: 'task_created' | 'event_created'; title: string; date: string | null; time: string | null };
 
+/** A file sent with a chat message: whether Dodo could read it, and why not (or that it was cut short). */
+export type ChatFileResult = { filename: string; content_type: string; readable: boolean; note: string | null };
+export type ChatReply = { reply: string; actions: ChatAction[]; files: ChatFileResult[] };
+
 // The browser's timezone decides what "today" means for Dodo and how it reads event times.
-export const chat = (messages: ChatTurn[]) =>
-	request<{ reply: string; actions: ChatAction[] }>('chat', {
-		method: 'POST',
-		body: JSON.stringify({ messages, timezone: userTimezone() })
-	});
+// Files go with the latest message: Dodo reads them for that reply; the server keeps only their names and types.
+export async function chat(messages: ChatTurn[], files: File[] = []): Promise<ChatReply> {
+	const body = { messages, timezone: userTimezone() };
+	if (!files.length) return request<ChatReply>('chat', { method: 'POST', body: JSON.stringify(body) });
+	// Not `request`: files need multipart form data, and the browser must set its own Content-Type.
+	const form = new FormData();
+	form.append('payload', JSON.stringify(body));
+	for (const file of files) form.append('files', file);
+	const res = await fetch('/api/chat/with-files', { method: 'POST', body: form });
+	if (!res.ok) throw new Error(await errorMessage(res));
+	return res.json();
+}
 
 /** Run a mutation, then reload page data. Returns an error message ('' on success). */
 export async function act(mutation: Promise<unknown>): Promise<string> {

@@ -22,7 +22,7 @@ def test_chat_prepends_system_prompt(make_client):
     llm = FakeLLM()
     c = make_client(llm=llm)
     r = c.post("/api/chat", json={"messages": [{"role": "user", "content": "  hello "}]})
-    assert r.json() == {"reply": "pong", "actions": []}
+    assert r.json() == {"reply": "pong", "actions": [], "files": []}
     sent = llm.calls[0]
     assert sent[0].role == "system" and "Dodo" in sent[0].content
     assert (sent[1].role, sent[1].content) == ("user", "hello")
@@ -50,7 +50,7 @@ def test_chat_tool_loop_reads_only_what_was_asked(make_client):
 
     r = ask(c, "Give me today's events")
 
-    assert r.json() == {"reply": "You have Standup at 09:30.", "actions": []}
+    assert r.json() == {"reply": "You have Standup at 09:30.", "actions": [], "files": []}
     assert len(llm.calls) == 2  # one tool round, then the answer
     offered = {t.name for t in llm.tools_seen[0]}
     assert offered == {"list_tasks", "list_events", "count_tasks", "count_events", "create_task", "create_event"}

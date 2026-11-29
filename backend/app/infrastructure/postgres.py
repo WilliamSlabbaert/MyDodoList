@@ -12,6 +12,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 from app.domain.models.attachment import Attachment
+from app.domain.models.chat_file import ChatFile
 from app.domain.models.document_chunk import ChunkMatch, DocumentChunk
 from app.domain.models.event import Event, EventCounts
 from app.domain.models.task import Task, TaskCounts
@@ -49,7 +50,7 @@ class Database:
             kwargs={"prepare_threshold": None, "row_factory": dict_row},
         )
         tasks, events, attachments = self.table("tasks"), self.table("events"), self.table("event_attachments")
-        chunks = self.table("event_attachment_chunks")
+        chunks, chat_files = self.table("event_attachment_chunks"), self.table("chat_files")
         with self.pool.connection() as conn:
             conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
             # pgvector: the `vector` column type and similarity search. Installed once per database (in `public`).
@@ -95,6 +96,15 @@ class Database:
                     heading       TEXT,
                     embedding     vector({int(vector_dimensions)}) NOT NULL,
                     UNIQUE (attachment_id, chunk_index)
+                )""")
+            # Files attached in the chat: name and type only, the contents are never stored.
+            conn.execute(f"""
+                CREATE TABLE IF NOT EXISTS {chat_files} (
+                    id           INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                    filename     TEXT        NOT NULL,
+                    content_type TEXT        NOT NULL,
+                    size         INTEGER     NOT NULL,
+                    uploaded_at  TIMESTAMPTZ NOT NULL DEFAULT now()
                 )""")
             # HNSW: pgvector's fast nearest-neighbour index, using cosine distance (direction = meaning).
             conn.execute(
@@ -354,3 +364,30 @@ class PostgresChunkRepository:
             ChunkMatch(chunk=_chunk_from_row(r), filename=r["filename"], event_id=r["event_id"], score=float(r["score"]))
             for r in rows
         ]
+
+
+_CHAT_FILE_COLUMNS = "id, filename, content_type, size, uploaded_at"
+
+
+def _chat_file_from_row(row: dict[str, Any]) -> ChatFile:
+    # psycopg returns timestamptz in the session's timezone; the domain always works in UTC.
+    return ChatFile(**{**row, "uploaded_at": row["uploaded_at"].astimezone(dt.UTC)})
+
+
+class PostgresChatFileRepository:
+    """ChatFileRepository on Postgres (contracts documented on the port in domain/repositories/)."""
+
+    def __init__(self, db: Database) -> None:
+        self.db = db
+        self.table = db.table("chat_files")
+
+    def add(self, filename: str, content_type: str, size: int) -> ChatFile:
+        row = self.db.query(
+            f"INSERT INTO {self.table} (filename, content_type, size) VALUES (%s, %s, %s) RETURNING {_CHAT_FILE_COLUMNS}",
+            (filename, content_type, size),
+        )[0]
+        return _chat_file_from_row(row)
+
+    def list_recent(self, limit: int) -> list[ChatFile]:
+        rows = self.db.query(f"SELECT {_CHAT_FILE_COLUMNS} FROM {self.table} ORDER BY id DESC LIMIT %s", (limit,))
+        return [_chat_file_from_row(r) for r in rows]

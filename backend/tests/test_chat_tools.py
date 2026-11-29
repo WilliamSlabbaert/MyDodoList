@@ -141,6 +141,7 @@ def test_chat_creates_task_and_events(make_client):
             {"type": "event_created", "title": "Dentist", "date": "2026-12-03", "time": "14:30"},
             {"type": "event_created", "title": "Holiday", "date": "2026-12-08", "time": None},
         ],
+        "files": [],
     }
     # Really stored, through the same services as the API: 14:30 Brussels (UTC+1) = 13:30 UTC.
     assert [(t["title"], t["due"]) for t in c.get("/api/tasks").json()] == [("Buy milk", "2026-12-05")]

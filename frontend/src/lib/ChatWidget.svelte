@@ -4,17 +4,21 @@
 	import logo from '#lib/assets/dodo-logo.png';
 	import Icon from '#lib/Icon.svelte';
 	import { invalidateAll } from '$app/navigation';
-	import { chat, type ChatAction, type ChatTurn } from '#lib/api.js';
+	import { chat, type ChatAction, type ChatFileResult, type ChatTurn } from '#lib/api.js';
 	import { dmy } from '#lib/dates.js';
 	import { fileSize } from '#lib/files.js';
 	import { renderMarkdown } from '#lib/markdown.js';
 
 	// `local`: greeting and error notes shown in the UI but never sent to the model.
-	// `files`: attachments shown in the chat; not sent to the backend yet (only `text` is).
+	// `files`: files sent with a user message; Dodo reads them for that one reply only.
+	// `fileResults`: per file, whether Dodo could read it (filled in when the reply arrives).
 	// `actions`: tasks/events Dodo created while answering, listed under its reply.
 	type Message = {
-		id: number; from: 'user' | 'bot'; text: string; local?: boolean; files?: File[]; actions?: ChatAction[];
+		id: number; from: 'user' | 'bot'; text: string; local?: boolean;
+		files?: File[]; fileResults?: ChatFileResult[]; actions?: ChatAction[];
 	};
+	// Sent as the message text when the user attaches files without typing anything.
+	const FILES_ONLY_TEXT = 'Please have a look at the attached file(s).';
 
 	let open = $state(false);
 	let draft = $state('');
@@ -40,16 +44,25 @@
 		(a.date ? ` · ${a.type === 'task_created' ? 'due ' : ''}${dmy(a.date)}` : '') +
 		(a.type === 'event_created' ? (a.time ? ` ${a.time}` : ' (all day)') : '');
 
-	// Sends the conversation so far (minus local-only notes) to POST /api/chat; the backend calls the model via LiteLLM.
+	// What the model gets for one message. Earlier messages only say which files they had: the server never keeps
+	// file contents, so Dodo knows a file existed but must ask for it again to read it.
+	function turnFor(m: Message, isLatest: boolean): ChatTurn {
+		const text = m.text || FILES_ONLY_TEXT;
+		const earlierFiles = !isLatest && m.files ? `\n\n(Attached earlier: ${m.files.map((f) => f.name).join(', ')})` : '';
+		return { role: m.from === 'user' ? 'user' : 'assistant', content: text + earlierFiles };
+	}
+
+	// Sends the conversation so far (minus local-only notes) to the backend, with the latest message's files.
 	// ponytail: whole history each time, capped at the API's 50-message limit; summarise older turns if chats get long
-	async function askDodo(): Promise<Message> {
+	async function askDodo(latest: Message): Promise<Message> {
 		let history: ChatTurn[] = messages
 			.filter((m) => !m.local)
-			.map((m): ChatTurn => ({ role: m.from === 'user' ? 'user' : 'assistant', content: m.text }))
+			.map((m) => turnFor(m, m === latest))
 			.slice(-50);
 		if (history[0]?.role === 'assistant') history = history.slice(1); // conversations must start with the user
 		try {
-			const { reply, actions } = await chat(history);
+			const { reply, actions, files } = await chat(history, latest.files ?? []);
+			latest.fileResults = files;
 			if (actions.length) await invalidateAll(); // Dodo added something: refresh the page's lists
 			return { id: nextId++, from: 'bot', text: reply, actions };
 		} catch (e) {
@@ -76,22 +89,14 @@
 		const text = draft.trim();
 		const files = pending;
 		if ((!text && !files.length) || typing) return;
-		// A files-only message stays local: there's no text for the model and files aren't sent yet.
-		messages.push({ id: nextId++, from: 'user', text, files: files.length ? files : undefined, local: !text });
+		messages.push({ id: nextId++, from: 'user', text, files: files.length ? files : undefined });
+		const latest = messages[messages.length - 1]; // the reactive copy, so fileResults show up when set
 		draft = '';
 		pending = [];
 		fileError = '';
-		if (!text) {
-			messages.push({
-				id: nextId++, from: 'bot', local: true,
-				text: "Got your files. I can't read attachments yet, so ask me something in text."
-			});
-			scrollDown();
-			return;
-		}
 		typing = true;
 		scrollDown();
-		const answer = await askDodo();
+		const answer = await askDodo(latest);
 		typing = false;
 		messages.push(answer);
 		scrollDown();
@@ -178,15 +183,20 @@
 							{#if m.text}<p class="whitespace-pre-wrap">{m.text}</p>{/if}
 							{#if m.files}
 								<ul class="flex flex-col gap-0.5 text-xs" class:mt-1={m.text} aria-label="Attached files">
-									{#each m.files as f (f)}
-										<li class="flex min-w-0 items-center gap-1">
+									{#each m.files as f, i (f)}
+										{@const result = m.fileResults?.[i]}
+										<li class="flex min-w-0 flex-wrap items-center gap-1">
 											<Icon name="file" class="size-3.5 shrink-0" />
 											<span class="truncate">{f.name}</span>
 											<span class="sys-muted shrink-0">{fileSize(f.size)}</span>
+											{#if result}
+												<span class="w-full text-[11px] {result.readable && !result.note ? 'sys-muted' : 'text-warning'}">
+													{result.readable ? (result.note ? `Read partly: ${result.note}` : 'Read by Dodo') : `Not read: ${result.note}`}
+												</span>
+											{/if}
 										</li>
 									{/each}
 								</ul>
-								<p class="sys-muted mt-1 text-[11px]">Attachments aren't sent to Dodo yet.</p>
 							{/if}
 						</div>
 					{/if}

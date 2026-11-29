@@ -22,6 +22,7 @@ from app.api.controllers import (
 from app.api.rate_limit import RateLimiter
 from app.application.errors import InvalidInputError, NotFoundError
 from app.application.services.attachment_service import AttachmentService
+from app.application.services.chat_file_service import ChatFileService
 from app.application.services.chat_service import ChatService
 from app.application.services.chat_tools import ChatTools
 from app.application.services.document_index_service import DocumentIndexService
@@ -35,6 +36,7 @@ from app.infrastructure.litellm_client import LiteLLMClient
 from app.infrastructure.postgres import (
     Database,
     PostgresAttachmentRepository,
+    PostgresChatFileRepository,
     PostgresChunkRepository,
     PostgresEventRepository,
     PostgresTaskRepository,
@@ -123,6 +125,7 @@ def create_app(
     app.state.chat_service = ChatService(
         llm or default_llm(), ChatTools(app.state.todo_service, app.state.event_service)
     )
+    app.state.chat_file_service = ChatFileService(PostgresChatFileRepository(db))
     # Chat messages per client per minute (each one is a paid model call).
     app.state.chat_limiter = RateLimiter(chat_rate_limit or _positive_int("CHAT_RATE_LIMIT", 20))
 

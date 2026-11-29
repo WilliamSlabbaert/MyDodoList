@@ -5,6 +5,7 @@ and PDF text keeps its page number so answers can cite "page 4".
 """
 import io
 from dataclasses import dataclass
+from pathlib import PurePath
 
 import docx
 from docx.table import Table
@@ -26,6 +27,25 @@ class TextExtractionError(Exception):
 
 
 class TextExtractHelper:
+    @staticmethod
+    def extract(filename: str, data: bytes) -> list[ExtractedPage]:
+        """Text of a .pdf, .docx, .md, .markdown or .txt file, picking the reader by extension (any case).
+        Raises TextExtractionError for other types (old .doc files get a hint to save as .docx)."""
+        extension = PurePath(filename).suffix.lower()
+        if extension == ".doc":
+            raise TextExtractionError("old .doc files can't be read: save the file as .docx")
+        readers = {
+            ".pdf": TextExtractHelper.extract_pdf,
+            ".docx": TextExtractHelper.extract_docx,
+            ".md": TextExtractHelper.extract_markdown,
+            ".markdown": TextExtractHelper.extract_markdown,
+            ".txt": TextExtractHelper.extract_markdown,
+        }
+        reader = readers.get(extension)
+        if reader is None:
+            raise TextExtractionError(f"unsupported file type {extension or '(none)'!r}: use .pdf, .docx, .md or .txt")
+        return reader(data)
+
     @staticmethod
     def extract_pdf(data: bytes) -> list[ExtractedPage]:
         """One ExtractedPage per PDF page that has text. Empty pages are skipped."""
