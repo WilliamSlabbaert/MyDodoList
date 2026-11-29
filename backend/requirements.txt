@@ -1,5 +1,7 @@
 fastapi>=0.115
 python-multipart>=0.0.20  # file uploads (UploadFile) for event attachments
+pypdf>=5.0  # text from PDFs, page by page (helpers/text_extract_helper.py)
+python-docx>=1.1  # text and headings from Word .docx files (helpers/text_extract_helper.py)
 uvicorn>=0.30
 python-dotenv>=1.0
 tzdata>=2024.1  # IANA timezone database for zoneinfo (Windows has none built in)
