@@ -45,7 +45,7 @@ application/services/chat_tools.py     → the tools the chatbot may call, mappe
 application/errors.py                  → NotFoundError (404), InvalidInputError (422), mapped in main.py
 domain/         → entities, ports (Repository, TaskRepository, EventRepository, LLMClient), domain errors
 infrastructure/ → adapters: Postgres repositories (psycopg pool), LiteLLMClient
-helpers/        → stateless file utilities with no app imports (TextExtractHelper: PDF/Word/Markdown → text)
+helpers/        → stateless utilities with no app imports: TextExtractHelper (PDF/Word/Markdown → text), ChunkingHelper (text → sentence chunks), VectorHelper (text → embeddings via LiteLLM)
 main.py         → composition root: the ONLY place concrete classes are wired together
 ```
 
